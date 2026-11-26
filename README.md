@@ -1,36 +1,68 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Till Death Do Us Part — Photobooth Queue Microsite
 
-## Getting Started
+A romantic-gothic **"Till Death Do Us Part"** photobooth queue microsite built with **Next.js (App Router)**, **TypeScript**, **Tailwind CSS**, and **Supabase (PostgreSQL + Realtime)** — ready for one-click deployment to **Vercel**.
 
-First, run the development server:
+---
+
+## Features & Routes
+
+- **`/` — Landscape iPad Split Display**
+  - **Left Panel**: High-contrast scannable QR code (`qrcode.react`) encoding `${NEXT_PUBLIC_APP_URL}/join` so guests can scan on any Wi-Fi or mobile carrier.
+  - **Right Panel**: Animated **NOW SERVING** display with live Supabase Realtime sync, plus compact counters for **Latest Issued**, **Joined Today**, and **In Waiting**.
+  - **Corner `Staff / Host` Console** (optional PIN lock via `STAFF_PIN`):
+    - **Call Next Number**: Marks the current `serving` guest as `done` and promotes the next `waiting` guest to `serving`.
+    - **Export Today's CSV**: Downloads `till-death-queue-YYYY-MM-DD.csv` (`queue_number`, `full_name`, `phone_number`, `status`, `created_at`).
+    - **Start New Day / Reset Counter**: Safe two-step confirmation to reset today's counter back to `#001`.
+- **`/join` — Mobile Guest Join Page**
+  - Mobile-first card with friendly validation for **Full Name** and **Phone Number**.
+  - Safely assigns sequential daily numbers (`queue_date` + Postgres advisory lock RPC) and redirects to `/ticket?id=<ticket_id>` while storing the ticket ID in `localStorage`.
+- **`/ticket` — Guest Live Queue Companion**
+  - Displays **Your Queue Number**, **Currently Serving**, and **People Ahead** (`yourNumber - currentlyServing`, clamped cleanly).
+  - Subscribes to **Supabase Realtime** (`postgres_changes` on `public.queue_entries`) with a gentle 5-second polling & screen-wake fallback, plus a dramatic crimson spotlight banner when it's the guest's turn.
+
+---
+
+## Quick Setup
+
+### 1. Database Setup (Supabase)
+
+1. Create a new project at [supabase.com](https://supabase.com).
+2. Open **SQL Editor** in your Supabase Dashboard and run the full script in [`supabase/schema.sql`](./supabase/schema.sql).
+   - Creates `public.queue_entries` with indexes and RLS policies.
+   - Adds atomic functions `join_queue_today` and `call_next_queue_entry` to prevent race conditions when multiple guests scan simultaneously.
+   - Adds `public.queue_entries` to the `supabase_realtime` publication.
+
+### 2. Environment Variables
+
+Copy [`.env.example`](./.env.example) to `.env.local` and fill in your values:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env.local
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Variable | Required | Description |
+| :--- | :--- | :--- |
+| `NEXT_PUBLIC_APP_URL` | Yes (Prod) | Public URL of your deployed site (e.g. `https://photobooth.yourdomain.com`), used for the iPad QR code. |
+| `NEXT_PUBLIC_SUPABASE_URL` | Yes | Your Supabase Project URL (`Project Settings -> API`). |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Yes | Your Supabase anon/public key (`Project Settings -> API`). |
+| `SUPABASE_SERVICE_ROLE_KEY` | Optional | Server-only Supabase Service Role key for API route writes/exports. |
+| `STAFF_PIN` | Optional | PIN code required to unlock the corner **Staff / Host** modal on the iPad (leave blank to disable PIN). |
+| `QUEUE_TIMEZONE` | Optional | Venue IANA timezone (e.g. `Asia/Singapore`, `America/New_York`) so evening events don't roll over at midnight UTC. |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+> **Local Preview Note**: If you run `npm run dev` before setting Supabase credentials, the app automatically runs in a temporary local preview store so you can test the UI immediately.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 3. Run Locally
 
-## Learn More
+```bash
+npm install
+npm run dev
+```
 
-To learn more about Next.js, take a look at the following resources:
+Open `http://localhost:3000` for the iPad display, or `http://localhost:3000/join` for the mobile guest flow.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### 4. Deploy to Vercel
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. Push this repository to GitHub / GitLab / Bitbucket.
+2. Import the project in [Vercel](https://vercel.com/new).
+3. Add the environment variables from `.env.example` in **Vercel Project Settings -> Environment Variables** (set `NEXT_PUBLIC_APP_URL` to your production Vercel URL).
+4. Deploy!

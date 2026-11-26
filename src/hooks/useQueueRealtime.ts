@@ -1,0 +1,212 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getSupabaseBrowserClient } from "@/lib/supabase";
+import type { TicketStateResponse } from "@/types/queue";
+
+interface UseQueueRealtimeOptions {
+  ticketId?: string | null;
+  pollIntervalMs?: number;
+}
+
+export function useQueueRealtime({
+  ticketId = null,
+  pollIntervalMs = 5000,
+}: UseQueueRealtimeOptions = {}) {
+  const [data, setData] = useState<TicketStateResponse | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isRealtimeConnected, setIsRealtimeConnected] =
+    useState<boolean>(false);
+  const [justChangedServing, setJustChangedServing] = useState<boolean>(false);
+
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevServingRef = useRef<number | null | undefined>(undefined);
+
+  const applyFetchedState = useCallback((nextData: TicketStateResponse) => {
+    const nextServing = nextData.summary?.currentlyServing ?? null;
+
+    if (
+      prevServingRef.current !== undefined &&
+      prevServingRef.current !== nextServing &&
+      nextServing !== null
+    ) {
+      setJustChangedServing(true);
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+      highlightTimerRef.current = setTimeout(() => {
+        setJustChangedServing(false);
+      }, 2600);
+    }
+    prevServingRef.current = nextServing;
+
+    setData(nextData);
+    setError(null);
+    setLoading(false);
+  }, []);
+
+  const loadQueueState = useCallback(
+    async (signal?: AbortSignal): Promise<TicketStateResponse> => {
+      const params = new URLSearchParams();
+      if (ticketId) {
+        params.set("ticketId", ticketId);
+      }
+      const query = params.toString();
+      const res = await fetch(`/api/queue/state${query ? `?${query}` : ""}`, {
+        cache: "no-store",
+        signal,
+      });
+
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload.error || "Unable to load live queue status.");
+      }
+
+      return (await res.json()) as TicketStateResponse;
+    },
+    [ticketId]
+  );
+
+  // Public refresh helper for event handlers (e.g. button clicks / staff mutations)
+  const refresh = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+      }
+      try {
+        const nextData = await loadQueueState();
+        applyFetchedState(nextData);
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to sync queue.";
+        setError(message);
+        setLoading(false);
+      }
+    },
+    [loadQueueState, applyFetchedState]
+  );
+
+  // Debounced refresh so multi-row atomic updates (done + serving) coalesce cleanly
+  const scheduleRefresh = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      loadQueueState()
+        .then(applyFetchedState)
+        .catch((err) => {
+          const message =
+            err instanceof Error ? err.message : "Failed to sync queue.";
+          setError(message);
+          setLoading(false);
+        });
+    }, 140);
+  }, [loadQueueState, applyFetchedState]);
+
+  // Initial fetch on mount or ticketId change
+  useEffect(() => {
+    const controller = new AbortController();
+    loadQueueState(controller.signal)
+      .then((nextData) => {
+        if (!controller.signal.aborted) {
+          applyFetchedState(nextData);
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        const message =
+          err instanceof Error ? err.message : "Failed to sync queue.";
+        setError(message);
+        setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [loadQueueState, applyFetchedState]);
+
+  // 1. Subscribe to Supabase Realtime changes on `public.queue_entries`
+  useEffect(() => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      return;
+    }
+
+    const channelName = `queue_entries_live_${ticketId ?? "display"}_${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "queue_entries",
+        },
+        () => {
+          scheduleRefresh();
+        }
+      )
+      .subscribe((status) => {
+        setIsRealtimeConnected(status === "SUBSCRIBED");
+      });
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+      void supabase.removeChannel(channel);
+    };
+  }, [ticketId, scheduleRefresh]);
+
+  // 2. Gentle polling fallback + instant resync when unlocking phone screen
+  useEffect(() => {
+    const triggerBackgroundSync = () => {
+      loadQueueState()
+        .then(applyFetchedState)
+        .catch(() => {
+          // Keep last known good state during transient mobile network handoffs
+        });
+    };
+
+    const interval = setInterval(() => {
+      if (
+        typeof document === "undefined" ||
+        document.visibilityState === "visible"
+      ) {
+        triggerBackgroundSync();
+      }
+    }, pollIntervalMs);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        triggerBackgroundSync();
+      }
+    };
+
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
+  }, [pollIntervalMs, loadQueueState, applyFetchedState]);
+
+  return {
+    data,
+    loading,
+    error,
+    isRealtimeConnected,
+    justChangedServing,
+    refresh,
+  };
+}
