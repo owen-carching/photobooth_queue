@@ -1,26 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
-  ArrowRight,
   Heart,
   Loader2,
   Phone,
-  Ticket,
   User,
 } from "lucide-react";
 import { HeartCaption, RomanticFrame } from "@/components/RomanticFrame";
-import { formatQueueNumber } from "@/lib/date";
 
 export const TICKET_STORAGE_KEY = "tddup_ticket_id";
-
-interface ExistingTicketHint {
-  id: string;
-  queueNumber: number;
-}
 
 export default function JoinQueuePage() {
   const router = useRouter();
@@ -33,12 +24,16 @@ export default function JoinQueuePage() {
     general?: string;
   }>({});
   const [submitting, setSubmitting] = useState(false);
-  const [existingTicket, setExistingTicket] =
-    useState<ExistingTicketHint | null>(null);
 
-  // Check if guest already holds an active ticket today so they can jump right back if needed
+  // If this phone already holds an active ('waiting' or 'serving') ticket today,
+  // take the guest straight back to their live ticket so they cannot double-register.
   useEffect(() => {
-    const storedId = localStorage.getItem(TICKET_STORAGE_KEY);
+    let storedId: string | null = null;
+    try {
+      storedId = localStorage.getItem(TICKET_STORAGE_KEY);
+    } catch {
+      return;
+    }
     if (!storedId) return;
 
     let cancelled = false;
@@ -53,10 +48,7 @@ export default function JoinQueuePage() {
           t.queue_date === payload.summary?.queueDate &&
           (t.status === "waiting" || t.status === "serving")
         ) {
-          setExistingTicket({
-            id: t.id,
-            queueNumber: t.queue_number,
-          });
+          router.replace(`/ticket?id=${encodeURIComponent(t.id)}`);
         }
       })
       .catch(() => {
@@ -66,7 +58,7 @@ export default function JoinQueuePage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [router]);
 
   const validateInputs = () => {
     const nextErrors: { fullName?: string; phoneNumber?: string } = {};
@@ -165,27 +157,6 @@ export default function JoinQueuePage() {
             Enter your details to claim your place...
           </p>
         </div>
-
-        {/* Helpful Return Banner if guest already has an active ticket */}
-        {existingTicket && (
-          <Link
-            href={`/ticket?id=${encodeURIComponent(existingTicket.id)}`}
-            className="mb-4 flex items-center justify-between rounded-2xl border border-[#9E1B32]/25 bg-white/85 px-4 py-3 text-xs font-medium text-[#1D0D13] shadow-xs backdrop-blur-sm transition hover:border-[#9E1B32] hover:bg-white"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Ticket className="h-4 w-4 text-[#9E1B32]" />
-              <span>
-                You already hold active ticket{" "}
-                <strong className="font-semibold text-[#9E1B32]">
-                  #{formatQueueNumber(existingTicket.queueNumber)}
-                </strong>
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-1 font-semibold text-[#9E1B32]">
-              View <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </Link>
-        )}
 
         {/* Romantic Join Card */}
         <div className="romantic-card rounded-3xl p-6 sm:p-8">

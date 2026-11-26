@@ -154,15 +154,7 @@ export function TicketLiveClient() {
                   Immortalized Forever
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-[#6E4753]">
-                  Thank you for visiting the photobooth, {ticket.first_name}! Want
-                  another round?{" "}
-                  <Link
-                    href="/join"
-                    className="font-semibold text-[#9E1B32] underline underline-offset-2"
-                  >
-                    Re-join the queue
-                  </Link>
-                  .
+                  Thank you for visiting the photobooth, {ticket.first_name}! ♥
                 </p>
               </div>
             )}
@@ -236,8 +228,8 @@ export function TicketLiveClient() {
                 </div>
               </div>
 
-              {/* Manual Refresh + Secondary Link */}
-              <div className="mt-5 flex items-center justify-between border-t border-[#9E1B32]/12 pt-4 text-xs text-[#6E4753]">
+              {/* Manual Refresh */}
+              <div className="mt-5 flex items-center justify-center border-t border-[#9E1B32]/12 pt-4 text-xs text-[#6E4753]">
                 <button
                   type="button"
                   onClick={() => void refresh(false)}
@@ -246,12 +238,6 @@ export function TicketLiveClient() {
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>Refresh Status</span>
                 </button>
-                <Link
-                  href="/join"
-                  className="font-medium text-[#9E1B32] underline-offset-2 hover:underline"
-                >
-                  Register another guest
-                </Link>
               </div>
             </div>
           </div>
