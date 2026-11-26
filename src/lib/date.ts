@@ -9,7 +9,8 @@
 export function getTodayQueueDate(): string {
   const configuredTz =
     process.env.QUEUE_TIMEZONE?.trim() ||
-    process.env.NEXT_PUBLIC_QUEUE_TIMEZONE?.trim();
+    process.env.NEXT_PUBLIC_QUEUE_TIMEZONE?.trim() ||
+    "Asia/Kuala_Lumpur";
 
   try {
     return new Intl.DateTimeFormat("en-CA", {

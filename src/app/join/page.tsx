@@ -263,7 +263,7 @@ export default function JoinQueuePage() {
                   type="tel"
                   inputMode="tel"
                   autoComplete="tel"
-                  placeholder="e.g. +1 (555) 234-5678"
+                  placeholder="e.g. 012-345 6789"
                   value={phoneNumber}
                   onChange={(e) => {
                     setPhoneNumber(e.target.value);
