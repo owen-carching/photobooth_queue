@@ -4,6 +4,7 @@ export interface QueueEntry {
   id: string;
   queue_number: number;
   queue_date: string; // YYYY-MM-DD
+  registered_time?: string; // HH:MM:SS AM/PM (Malaysia Time)
   full_name: string;
   phone_number: string;
   status: QueueStatus;

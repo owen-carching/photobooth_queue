@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { getTodayQueueDate } from "@/lib/date";
+import { formatRegistrationTime, getTodayQueueDate } from "@/lib/date";
 import { getSupabaseServerClient } from "@/lib/supabase";
 import type {
   PublicTicketView,
@@ -271,15 +271,17 @@ export async function joinQueue(
       .filter((e) => e.queue_date === queueDate)
       .reduce((max, e) => Math.max(max, e.queue_number), 0);
 
+    const nowIso = new Date().toISOString();
     const entry: QueueEntry = {
       id: randomUUID(),
       queue_number: maxToday + 1,
       queue_date: queueDate,
+      registered_time: formatRegistrationTime(nowIso),
       full_name: cleanName,
       phone_number: cleanPhone,
       status: "waiting",
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: nowIso,
+      updated_at: nowIso,
     };
 
     all.push(entry);
@@ -483,6 +485,8 @@ export function serializeEntriesToCsv(entries: QueueEntry[]): string {
     "full_name",
     "phone_number",
     "status",
+    "queue_date",
+    "registered_time",
     "created_at",
   ];
 
@@ -492,6 +496,10 @@ export function serializeEntriesToCsv(entries: QueueEntry[]): string {
       escapeCsvCell(entry.full_name),
       escapeCsvCell(entry.phone_number),
       escapeCsvCell(entry.status),
+      escapeCsvCell(entry.queue_date),
+      escapeCsvCell(
+        entry.registered_time || formatRegistrationTime(entry.created_at)
+      ),
       escapeCsvCell(entry.created_at),
     ].join(",")
   );

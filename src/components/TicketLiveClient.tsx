@@ -14,7 +14,10 @@ import {
 } from "lucide-react";
 import { HeartCaption, RomanticFrame } from "@/components/RomanticFrame";
 import { useQueueRealtime } from "@/hooks/useQueueRealtime";
-import { formatQueueNumber } from "@/lib/date";
+import {
+  formatQueueNumber,
+  formatRegistrationTime,
+} from "@/lib/date";
 import { TICKET_STORAGE_KEY } from "@/app/join/page";
 
 const emptySubscribe = () => () => {};
@@ -162,7 +165,13 @@ export function TicketLiveClient() {
             {/* Main Ticket Card */}
             <div className="romantic-card rounded-3xl p-6 text-center sm:p-7">
               <div className="flex items-center justify-between text-xs text-[#6E4753]">
-                <span className="font-medium">Guest: {ticket.first_name}</span>
+                <div className="text-left">
+                  <span className="font-medium">Guest: {ticket.first_name}</span>
+                  <span className="mx-1.5 text-[#9E1B32]/35">•</span>
+                  <span className="text-[11px] text-[#6E4753]/85">
+                    {formatRegistrationTime(ticket.created_at, false)}
+                  </span>
+                </div>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[#9E1B32]/15 bg-[#FDE8EE]/80 px-2.5 py-0.5 text-[11px] font-semibold text-[#9E1B32]">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${

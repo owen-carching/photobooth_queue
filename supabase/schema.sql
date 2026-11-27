@@ -11,6 +11,7 @@ create table if not exists public.queue_entries (
   id uuid primary key default gen_random_uuid(),
   queue_number integer not null check (queue_number > 0),
   queue_date date not null default current_date,
+  registered_time text not null default to_char(now() at time zone 'Asia/Kuala_Lumpur', 'HH12:MI:SS AM'),
   full_name text not null check (char_length(trim(full_name)) >= 1),
   phone_number text not null check (char_length(trim(phone_number)) >= 5),
   status text not null default 'waiting'
