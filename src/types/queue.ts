@@ -1,4 +1,22 @@
-export type QueueStatus = "waiting" | "serving" | "done" | "cancelled";
+export type QueueStatus =
+  | "waiting"
+  | "serving"
+  | "done"
+  | "skipped"
+  | "cancelled";
+
+export type FieldRequirement = "required" | "optional" | "hidden";
+
+export type ThemePresetId =
+  | "romantic-gothic"
+  | "corporate-clean"
+  | "midnight-horror"
+  | "golden-gala"
+  | "custom";
+
+export type FontPresetId = "romantic" | "modern" | "editorial" | "gothic";
+
+export type CornerStyleId = "roses" | "none" | "custom";
 
 export interface QueueEntry {
   id: string;
@@ -7,8 +25,44 @@ export interface QueueEntry {
   registered_time?: string; // HH:MM:SS AM/PM (Malaysia Time)
   full_name: string;
   phone_number: string;
+  email?: string | null;
   status: QueueStatus;
+  called_at?: string | null;
+  completed_at?: string | null;
+  recall_count?: number;
+  last_recalled_at?: string | null;
   created_at: string;
+  updated_at?: string;
+}
+
+export interface QueueSettings {
+  id: string;
+  event_title: string;
+  event_subtitle: string;
+  join_subtitle: string;
+  qr_cta_text: string;
+  theme_preset: ThemePresetId;
+  bg_color_start: string;
+  bg_color_end: string;
+  card_bg_color: string;
+  accent_color: string;
+  accent_secondary_color: string;
+  text_primary_color: string;
+  font_preset: FontPresetId;
+  corner_style: CornerStyleId;
+  show_floating_hearts: boolean;
+  logo_url: string | null;
+  corner_graphic_url: string | null;
+  background_image_url: string | null;
+  is_open: boolean;
+  is_paused: boolean;
+  pause_message: string;
+  closed_message: string;
+  max_waiting_capacity: number; // 0 = unlimited
+  est_minutes_per_session: number;
+  phone_requirement: FieldRequirement;
+  email_requirement: FieldRequirement;
+  show_kiosk_staff_button: boolean;
   updated_at?: string;
 }
 
@@ -21,6 +75,8 @@ export interface PublicTicketView {
   queue_date: string;
   first_name: string;
   status: QueueStatus;
+  recall_count: number;
+  last_recalled_at: string | null;
   created_at: string;
 }
 
@@ -32,18 +88,37 @@ export interface QueueSummary {
   queueDate: string;
   currentlyServing: number | null;
   currentlyServingName: string | null;
+  currentlyServingEntryId: string | null;
+  currentlyServingRecallCount: number;
+  currentlyServingLastRecalledAt: string | null;
   latestIssuedNumber: number;
   totalJoinedToday: number;
   waitingCount: number;
   doneCount: number;
+  skippedCount: number;
   nextWaitingNumber: number | null;
+  isAtCapacity: boolean;
   storageMode: "supabase" | "local-memory";
   pinRequired: boolean;
 }
 
+export interface QueueAnalytics {
+  totalIssued: number;
+  currentlyWaiting: number;
+  currentlyServing: number | null;
+  completedCount: number;
+  skippedCount: number;
+  noShowRatePercent: number;
+  averageWaitMinutes: number | null;
+  peakHour: { hourLabel: string; count: number } | null;
+  hourlyBreakdown: Array<{ hour: string; label: string; count: number }>;
+}
+
 export interface TicketStateResponse {
   summary: QueueSummary;
+  settings: QueueSettings;
   ticket: PublicTicketView | null;
   peopleAhead: number;
+  estimatedWaitMinutes: number;
   isYourTurn: boolean;
 }

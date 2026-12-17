@@ -19,10 +19,13 @@ export function useQueueRealtime({
   const [isRealtimeConnected, setIsRealtimeConnected] =
     useState<boolean>(false);
   const [justChangedServing, setJustChangedServing] = useState<boolean>(false);
+  const [justRecalled, setJustRecalled] = useState<boolean>(false);
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevServingRef = useRef<number | null | undefined>(undefined);
+  const prevRecallRef = useRef<string | null | undefined>(undefined);
 
   const applyFetchedState = useCallback((nextData: TicketStateResponse) => {
     const nextServing = nextData.summary?.currentlyServing ?? null;
@@ -41,6 +44,26 @@ export function useQueueRealtime({
       }, 2600);
     }
     prevServingRef.current = nextServing;
+
+    const recallTimestamp =
+      nextData.ticket?.last_recalled_at ??
+      nextData.summary?.currentlyServingLastRecalledAt ??
+      null;
+
+    if (
+      prevRecallRef.current !== undefined &&
+      prevRecallRef.current !== recallTimestamp &&
+      recallTimestamp !== null
+    ) {
+      setJustRecalled(true);
+      if (recallTimerRef.current) {
+        clearTimeout(recallTimerRef.current);
+      }
+      recallTimerRef.current = setTimeout(() => {
+        setJustRecalled(false);
+      }, 4000);
+    }
+    prevRecallRef.current = recallTimestamp;
 
     setData(nextData);
     setError(null);
@@ -127,7 +150,7 @@ export function useQueueRealtime({
     };
   }, [loadQueueState, applyFetchedState]);
 
-  // 1. Subscribe to Supabase Realtime changes on `public.queue_entries`
+  // 1. Subscribe to Supabase Realtime changes on `public.queue_entries` & `public.queue_settings`
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
     if (!supabase) {
@@ -151,6 +174,17 @@ export function useQueueRealtime({
           scheduleRefresh();
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "queue_settings",
+        },
+        () => {
+          scheduleRefresh();
+        }
+      )
       .subscribe((status) => {
         setIsRealtimeConnected(status === "SUBSCRIBED");
       });
@@ -161,6 +195,9 @@ export function useQueueRealtime({
       }
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
+      }
+      if (recallTimerRef.current) {
+        clearTimeout(recallTimerRef.current);
       }
       void supabase.removeChannel(channel);
     };
@@ -207,6 +244,7 @@ export function useQueueRealtime({
     error,
     isRealtimeConnected,
     justChangedServing,
+    justRecalled,
     refresh,
   };
 }

@@ -1,25 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
-import { joinQueue } from "@/lib/queue-service";
+import {
+  getQueueSettings,
+  joinQueue,
+  QueueRuleError,
+} from "@/lib/queue-service";
 
 /**
- * Validates guest details and issues today's next sequential `queue_number`.
+ * Validates guest details against live `queue_settings` (open/closed, capacity,
+ * required vs optional phone/email) and issues today's next sequential `queue_number`.
  */
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== "object") {
       return NextResponse.json(
-        { error: "Please enter your full name and phone number." },
+        { error: "Please enter your details to join the queue." },
         { status: 400 }
+      );
+    }
+
+    const settings = await getQueueSettings();
+    if (!settings.is_open) {
+      return NextResponse.json(
+        { error: settings.closed_message },
+        { status: 403 }
       );
     }
 
     const rawName = typeof body.fullName === "string" ? body.fullName : "";
     const rawPhone =
       typeof body.phoneNumber === "string" ? body.phoneNumber : "";
+    const rawEmail = typeof body.email === "string" ? body.email : "";
 
     const fullName = rawName.trim().replace(/\s+/g, " ");
     const phoneNumber = rawPhone.trim();
+    const email = rawEmail.trim();
 
     if (fullName.length < 2) {
       return NextResponse.json(
@@ -41,19 +56,62 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const digitsOnly = phoneNumber.replace(/\D/g, "");
-    const validChars = /^[+\d\s().-]+$/.test(phoneNumber);
-    if (!validChars || digitsOnly.length < 7 || digitsOnly.length > 15) {
-      return NextResponse.json(
-        {
-          field: "phoneNumber",
-          error: "Please enter a valid mobile number (7 to 15 digits).",
-        },
-        { status: 400 }
-      );
+    // Dynamic phone validation based on queue_settings.phone_requirement
+    if (settings.phone_requirement !== "hidden") {
+      if (settings.phone_requirement === "required" && !phoneNumber) {
+        return NextResponse.json(
+          {
+            field: "phoneNumber",
+            error: "Please enter your mobile number to claim your spot.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (phoneNumber) {
+        const digitsOnly = phoneNumber.replace(/\D/g, "");
+        const validChars = /^[+\d\s().-]+$/.test(phoneNumber);
+        if (!validChars || digitsOnly.length < 7 || digitsOnly.length > 15) {
+          return NextResponse.json(
+            {
+              field: "phoneNumber",
+              error: "Please enter a valid mobile number (7 to 15 digits).",
+            },
+            { status: 400 }
+          );
+        }
+      }
     }
 
-    const entry = await joinQueue(fullName, phoneNumber);
+    // Dynamic email validation based on queue_settings.email_requirement
+    if (settings.email_requirement !== "hidden") {
+      if (settings.email_requirement === "required" && !email) {
+        return NextResponse.json(
+          {
+            field: "email",
+            error: "Please enter your email address.",
+          },
+          { status: 400 }
+        );
+      }
+
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return NextResponse.json(
+          {
+            field: "email",
+            error: "Please enter a valid email address.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const entry = await joinQueue({
+      fullName,
+      phoneNumber:
+        settings.phone_requirement === "hidden" ? "" : phoneNumber,
+      email: settings.email_requirement === "hidden" ? "" : email,
+    });
 
     return NextResponse.json(
       {
@@ -68,6 +126,13 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof QueueRuleError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status }
+      );
+    }
+
     const message =
       error instanceof Error
         ? error.message

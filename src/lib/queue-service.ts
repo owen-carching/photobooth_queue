@@ -2,12 +2,23 @@ import { randomUUID } from "crypto";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { formatRegistrationTime, getTodayQueueDate } from "@/lib/date";
+import {
+  formatRegistrationTime,
+  getConfiguredTimezone,
+  getTodayQueueDate,
+} from "@/lib/date";
 import { getSupabaseServerClient } from "@/lib/supabase";
+import { DEFAULT_QUEUE_SETTINGS, THEME_PRESETS } from "@/lib/theme-presets";
 import type {
+  CornerStyleId,
+  FieldRequirement,
+  FontPresetId,
   PublicTicketView,
+  QueueAnalytics,
   QueueEntry,
+  QueueSettings,
   QueueSummary,
+  ThemePresetId,
   TicketStateResponse,
 } from "@/types/queue";
 
@@ -34,6 +45,19 @@ export function verifyStaffPin(providedPin: string | null | undefined): boolean 
 }
 
 // ============================================================================
+// Custom Error Types for Clear HTTP Status Mapping
+// ============================================================================
+
+export class QueueRuleError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "QueueRuleError";
+    this.status = status;
+  }
+}
+
+// ============================================================================
 // Local Development Fallback Store (used ONLY when Supabase env vars are unset)
 // Persisted in OS temp dir so state survives Next.js dev route reloads.
 // ============================================================================
@@ -41,6 +65,11 @@ export function verifyStaffPin(providedPin: string | null | undefined): boolean 
 const LOCAL_DEV_STORE_FILE = path.join(
   os.tmpdir(),
   "till-death-photobooth-queue-dev.json"
+);
+
+const LOCAL_DEV_SETTINGS_FILE = path.join(
+  os.tmpdir(),
+  "till-death-photobooth-settings-dev.json"
 );
 
 function readLocalEntries(): QueueEntry[] {
@@ -66,8 +95,281 @@ function writeLocalEntries(entries: QueueEntry[]): void {
   }
 }
 
+function readLocalSettings(): QueueSettings {
+  try {
+    if (!fs.existsSync(LOCAL_DEV_SETTINGS_FILE)) {
+      return { ...DEFAULT_QUEUE_SETTINGS };
+    }
+    const raw = fs.readFileSync(LOCAL_DEV_SETTINGS_FILE, "utf8");
+    const parsed = JSON.parse(raw) as Partial<QueueSettings>;
+    return normalizeSettings(parsed);
+  } catch {
+    return { ...DEFAULT_QUEUE_SETTINGS };
+  }
+}
+
+function writeLocalSettings(settings: QueueSettings): void {
+  try {
+    fs.writeFileSync(
+      LOCAL_DEV_SETTINGS_FILE,
+      JSON.stringify(settings, null, 2),
+      "utf8"
+    );
+  } catch {
+    // Ignore write failures in read-only environments
+  }
+}
+
 // ============================================================================
-// Pure Summary & Position Calculations
+// Settings Normalization & Persistence
+// ============================================================================
+
+function sanitizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed)
+    ? trimmed
+    : fallback;
+}
+
+function sanitizeRequirement(
+  value: unknown,
+  fallback: FieldRequirement
+): FieldRequirement {
+  if (value === "required" || value === "optional" || value === "hidden") {
+    return value;
+  }
+  return fallback;
+}
+
+function sanitizeThemePreset(
+  value: unknown,
+  fallback: ThemePresetId
+): ThemePresetId {
+  if (
+    value === "romantic-gothic" ||
+    value === "corporate-clean" ||
+    value === "midnight-horror" ||
+    value === "golden-gala" ||
+    value === "custom"
+  ) {
+    return value;
+  }
+  return fallback;
+}
+
+function sanitizeFontPreset(
+  value: unknown,
+  fallback: FontPresetId
+): FontPresetId {
+  if (
+    value === "romantic" ||
+    value === "modern" ||
+    value === "editorial" ||
+    value === "gothic"
+  ) {
+    return value;
+  }
+  return fallback;
+}
+
+function sanitizeCornerStyle(
+  value: unknown,
+  fallback: CornerStyleId
+): CornerStyleId {
+  if (value === "roses" || value === "none" || value === "custom") {
+    return value;
+  }
+  return fallback;
+}
+
+function sanitizeNullableUrl(value: unknown, fallback: string | null): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("https://") || trimmed.startsWith("http://") || trimmed.startsWith("/")) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+function normalizeSettings(
+  raw: Partial<QueueSettings> | null | undefined
+): QueueSettings {
+  const base = { ...DEFAULT_QUEUE_SETTINGS };
+  if (!raw) {
+    return applyEnvOverrides(base);
+  }
+
+  const normalized: QueueSettings = {
+    id: "default",
+    event_title:
+      typeof raw.event_title === "string" && raw.event_title.trim()
+        ? raw.event_title.trim().slice(0, 100)
+        : base.event_title,
+    event_subtitle:
+      typeof raw.event_subtitle === "string"
+        ? raw.event_subtitle.trim().slice(0, 160)
+        : base.event_subtitle,
+    join_subtitle:
+      typeof raw.join_subtitle === "string"
+        ? raw.join_subtitle.trim().slice(0, 160)
+        : base.join_subtitle,
+    qr_cta_text:
+      typeof raw.qr_cta_text === "string" && raw.qr_cta_text.trim()
+        ? raw.qr_cta_text.trim().slice(0, 100)
+        : base.qr_cta_text,
+    theme_preset: sanitizeThemePreset(raw.theme_preset, base.theme_preset),
+    bg_color_start: sanitizeHexColor(raw.bg_color_start, base.bg_color_start),
+    bg_color_end: sanitizeHexColor(raw.bg_color_end, base.bg_color_end),
+    card_bg_color: sanitizeHexColor(raw.card_bg_color, base.card_bg_color),
+    accent_color: sanitizeHexColor(raw.accent_color, base.accent_color),
+    accent_secondary_color: sanitizeHexColor(
+      raw.accent_secondary_color,
+      base.accent_secondary_color
+    ),
+    text_primary_color: sanitizeHexColor(
+      raw.text_primary_color,
+      base.text_primary_color
+    ),
+    font_preset: sanitizeFontPreset(raw.font_preset, base.font_preset),
+    corner_style: sanitizeCornerStyle(raw.corner_style, base.corner_style),
+    show_floating_hearts:
+      typeof raw.show_floating_hearts === "boolean"
+        ? raw.show_floating_hearts
+        : base.show_floating_hearts,
+    logo_url: sanitizeNullableUrl(raw.logo_url, base.logo_url),
+    corner_graphic_url: sanitizeNullableUrl(
+      raw.corner_graphic_url,
+      base.corner_graphic_url
+    ),
+    background_image_url: sanitizeNullableUrl(
+      raw.background_image_url,
+      base.background_image_url
+    ),
+    is_open: typeof raw.is_open === "boolean" ? raw.is_open : base.is_open,
+    is_paused:
+      typeof raw.is_paused === "boolean" ? raw.is_paused : base.is_paused,
+    pause_message:
+      typeof raw.pause_message === "string" && raw.pause_message.trim()
+        ? raw.pause_message.trim().slice(0, 200)
+        : base.pause_message,
+    closed_message:
+      typeof raw.closed_message === "string" && raw.closed_message.trim()
+        ? raw.closed_message.trim().slice(0, 200)
+        : base.closed_message,
+    max_waiting_capacity:
+      typeof raw.max_waiting_capacity === "number" &&
+      Number.isFinite(raw.max_waiting_capacity)
+        ? Math.max(0, Math.min(5000, Math.round(raw.max_waiting_capacity)))
+        : base.max_waiting_capacity,
+    est_minutes_per_session:
+      typeof raw.est_minutes_per_session === "number" &&
+      Number.isFinite(raw.est_minutes_per_session)
+        ? Math.max(1, Math.min(120, Math.round(raw.est_minutes_per_session)))
+        : base.est_minutes_per_session,
+    phone_requirement: sanitizeRequirement(
+      raw.phone_requirement,
+      base.phone_requirement
+    ),
+    email_requirement: sanitizeRequirement(
+      raw.email_requirement,
+      base.email_requirement
+    ),
+    show_kiosk_staff_button:
+      typeof raw.show_kiosk_staff_button === "boolean"
+        ? raw.show_kiosk_staff_button
+        : base.show_kiosk_staff_button,
+    updated_at: raw.updated_at,
+  };
+
+  return applyEnvOverrides(normalized);
+}
+
+function applyEnvOverrides(settings: QueueSettings): QueueSettings {
+  if (process.env.NEXT_PUBLIC_HIDE_STAFF_BUTTON?.trim() === "true") {
+    return { ...settings, show_kiosk_staff_button: false };
+  }
+  return settings;
+}
+
+export async function getQueueSettings(): Promise<QueueSettings> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return readLocalSettings();
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from("queue_settings")
+      .select("*")
+      .eq("id", "default")
+      .maybeSingle();
+
+    if (error) {
+      // Pre-migration graceful fallback (table doesn't exist yet)
+      return applyEnvOverrides({ ...DEFAULT_QUEUE_SETTINGS });
+    }
+
+    return normalizeSettings(data as Partial<QueueSettings> | null);
+  } catch {
+    return applyEnvOverrides({ ...DEFAULT_QUEUE_SETTINGS });
+  }
+}
+
+export async function updateQueueSettings(
+  patch: Partial<QueueSettings> & { applyPreset?: ThemePresetId }
+): Promise<QueueSettings> {
+  const current = await getQueueSettings();
+  let presetPatch: Partial<QueueSettings> = {};
+
+  if (patch.applyPreset && patch.applyPreset !== "custom") {
+    presetPatch = THEME_PRESETS[patch.applyPreset] ?? {};
+  } else if (
+    patch.theme_preset &&
+    patch.theme_preset !== "custom" &&
+    patch.theme_preset !== current.theme_preset &&
+    !patch.bg_color_start &&
+    !patch.accent_color
+  ) {
+    presetPatch = THEME_PRESETS[patch.theme_preset] ?? {};
+  }
+
+  const merged = normalizeSettings({
+    ...current,
+    ...presetPatch,
+    ...patch,
+    id: "default",
+    updated_at: new Date().toISOString(),
+  });
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    writeLocalSettings(merged);
+    return merged;
+  }
+
+  const { data, error } = await supabase
+    .from("queue_settings")
+    .upsert(merged, { onConflict: "id" })
+    .select("*")
+    .single();
+
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") {
+      throw new Error(
+        "The queue_settings table does not exist yet. Run supabase/migration_v2_internal_dashboard.sql in your Supabase SQL Editor first."
+      );
+    }
+    throw new Error(`Failed to update queue settings: ${error.message}`);
+  }
+
+  return normalizeSettings(data as Partial<QueueSettings>);
+}
+
+// ============================================================================
+// Pure Summary, Progress & Analytics Calculations
 // ============================================================================
 
 function toFirstName(fullName: string): string {
@@ -79,13 +381,13 @@ function toFirstName(fullName: string): string {
 export function computeQueueSummary(
   entries: QueueEntry[],
   queueDate: string,
-  storageMode: "supabase" | "local-memory"
+  storageMode: "supabase" | "local-memory",
+  settings: QueueSettings = DEFAULT_QUEUE_SETTINGS
 ): QueueSummary {
   const todaysEntries = entries
     .filter((e) => e.queue_date === queueDate && e.status !== "cancelled")
     .sort((a, b) => a.queue_number - b.queue_number);
 
-  // If multiple rows were somehow marked 'serving', pick the highest serving number
   const servingEntries = todaysEntries.filter((e) => e.status === "serving");
   const activeServing =
     servingEntries.length > 0
@@ -94,11 +396,16 @@ export function computeQueueSummary(
 
   const waitingEntries = todaysEntries.filter((e) => e.status === "waiting");
   const doneEntries = todaysEntries.filter((e) => e.status === "done");
+  const skippedEntries = todaysEntries.filter((e) => e.status === "skipped");
 
   const latestIssuedNumber =
     todaysEntries.length > 0
       ? todaysEntries[todaysEntries.length - 1].queue_number
       : 0;
+
+  const isAtCapacity =
+    settings.max_waiting_capacity > 0 &&
+    waitingEntries.length >= settings.max_waiting_capacity;
 
   return {
     queueDate,
@@ -106,14 +413,115 @@ export function computeQueueSummary(
     currentlyServingName: activeServing
       ? toFirstName(activeServing.full_name)
       : null,
+    currentlyServingEntryId: activeServing ? activeServing.id : null,
+    currentlyServingRecallCount: activeServing?.recall_count ?? 0,
+    currentlyServingLastRecalledAt: activeServing?.last_recalled_at ?? null,
     latestIssuedNumber,
     totalJoinedToday: todaysEntries.length,
     waitingCount: waitingEntries.length,
     doneCount: doneEntries.length,
+    skippedCount: skippedEntries.length,
     nextWaitingNumber:
       waitingEntries.length > 0 ? waitingEntries[0].queue_number : null,
+    isAtCapacity,
     storageMode,
     pinRequired: isStaffPinRequired(),
+  };
+}
+
+export function computeQueueAnalytics(entries: QueueEntry[]): QueueAnalytics {
+  const activeEntries = entries.filter((e) => e.status !== "cancelled");
+  const waitingEntries = activeEntries.filter((e) => e.status === "waiting");
+  const servingEntries = activeEntries.filter((e) => e.status === "serving");
+  const doneEntries = activeEntries.filter((e) => e.status === "done");
+  const skippedEntries = activeEntries.filter((e) => e.status === "skipped");
+
+  const activeServing =
+    servingEntries.length > 0
+      ? servingEntries[servingEntries.length - 1]
+      : null;
+
+  const resolvedCount = doneEntries.length + skippedEntries.length;
+  const noShowRatePercent =
+    resolvedCount > 0
+      ? Math.round((skippedEntries.length / resolvedCount) * 1000) / 10
+      : 0;
+
+  // Average wait minutes from registration (`created_at`) to being called (`called_at`)
+  const waitSamples: number[] = [];
+  for (const entry of activeEntries) {
+    if (!entry.called_at || !entry.created_at) continue;
+    const startMs = Date.parse(entry.created_at);
+    const calledMs = Date.parse(entry.called_at);
+    if (!Number.isNaN(startMs) && !Number.isNaN(calledMs) && calledMs >= startMs) {
+      waitSamples.push((calledMs - startMs) / 60000);
+    }
+  }
+
+  const averageWaitMinutes =
+    waitSamples.length > 0
+      ? Math.round(
+          (waitSamples.reduce((sum, v) => sum + v, 0) / waitSamples.length) * 10
+        ) / 10
+      : null;
+
+  // Hourly breakdown in configured venue timezone
+  const tz = getConfiguredTimezone();
+  const hourBuckets = new Map<string, number>();
+
+  for (const entry of activeEntries) {
+    const dt = new Date(entry.created_at);
+    if (Number.isNaN(dt.getTime())) continue;
+    let hour24 = "00";
+    try {
+      hour24 = new Intl.DateTimeFormat("en-GB", {
+        timeZone: tz,
+        hour: "2-digit",
+        hour12: false,
+      })
+        .format(dt)
+        .padStart(2, "0");
+    } catch {
+      hour24 = String(dt.getHours()).padStart(2, "0");
+    }
+    if (hour24 === "24") hour24 = "00";
+    hourBuckets.set(hour24, (hourBuckets.get(hour24) ?? 0) + 1);
+  }
+
+  const formatHourLabel = (hourStr: string) => {
+    const h = Number.parseInt(hourStr, 10);
+    if (Number.isNaN(h)) return hourStr;
+    if (h === 0) return "12 AM";
+    if (h < 12) return `${h} AM`;
+    if (h === 12) return "12 PM";
+    return `${h - 12} PM`;
+  };
+
+  const hourlyBreakdown = Array.from(hourBuckets.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([hour, count]) => ({
+      hour,
+      label: formatHourLabel(hour),
+      count,
+    }));
+
+  let peakHour: { hourLabel: string; count: number } | null = null;
+  for (const item of hourlyBreakdown) {
+    if (!peakHour || item.count > peakHour.count) {
+      peakHour = { hourLabel: item.label, count: item.count };
+    }
+  }
+
+  return {
+    totalIssued: activeEntries.length,
+    currentlyWaiting: waitingEntries.length,
+    currentlyServing: activeServing ? activeServing.queue_number : null,
+    completedCount: doneEntries.length,
+    skippedCount: skippedEntries.length,
+    noShowRatePercent,
+    averageWaitMinutes,
+    peakHour,
+    hourlyBreakdown,
   };
 }
 
@@ -124,7 +532,7 @@ export function computeQueueSummary(
 export function computeTicketProgress(
   ticket: PublicTicketView | null,
   summary: QueueSummary,
-  highestDoneNumber = 0
+  highestDoneOrSkippedNumber = 0
 ): { peopleAhead: number; isYourTurn: boolean } {
   if (!ticket) {
     return { peopleAhead: 0, isYourTurn: false };
@@ -136,11 +544,15 @@ export function computeTicketProgress(
       summary.currentlyServing !== null &&
       summary.currentlyServing === ticket.queue_number);
 
-  if (isYourTurn || ticket.status === "done" || ticket.status === "cancelled") {
+  if (
+    isYourTurn ||
+    ticket.status === "done" ||
+    ticket.status === "skipped" ||
+    ticket.status === "cancelled"
+  ) {
     return { peopleAhead: 0, isYourTurn };
   }
 
-  // Primary formula: yourNumber - currentlyServing, clamped cleanly >= 0
   if (summary.currentlyServing !== null) {
     return {
       peopleAhead: Math.max(0, ticket.queue_number - summary.currentlyServing),
@@ -148,9 +560,8 @@ export function computeTicketProgress(
     };
   }
 
-  // Before the host calls the first guest (or between calls when nobody is actively 'serving'):
-  // Baseline is either the last completed number + 1 or #1 at the start of the day.
-  const baseline = highestDoneNumber > 0 ? highestDoneNumber + 1 : 1;
+  const baseline =
+    highestDoneOrSkippedNumber > 0 ? highestDoneOrSkippedNumber + 1 : 1;
   return {
     peopleAhead: Math.max(0, ticket.queue_number - baseline),
     isYourTurn: false,
@@ -161,7 +572,9 @@ export function computeTicketProgress(
 // Data Operations (Supabase Primary + Local Dev Fallback)
 // ============================================================================
 
-export async function getTodaysEntries(queueDate = getTodayQueueDate()): Promise<{
+export async function getTodaysEntries(
+  queueDate = getTodayQueueDate()
+): Promise<{
   entries: QueueEntry[];
   storageMode: "supabase" | "local-memory";
 }> {
@@ -199,11 +612,15 @@ export async function getQueueState(
   const queueDate = getTodayQueueDate();
   const supabase = getSupabaseServerClient();
 
-  const { entries, storageMode } = await getTodaysEntries(queueDate);
-  const summary = computeQueueSummary(entries, queueDate, storageMode);
+  const [{ entries, storageMode }, settings] = await Promise.all([
+    getTodaysEntries(queueDate),
+    getQueueSettings(),
+  ]);
 
-  const highestDoneNumber = entries
-    .filter((e) => e.status === "done")
+  const summary = computeQueueSummary(entries, queueDate, storageMode, settings);
+
+  const highestResolvedNumber = entries
+    .filter((e) => e.status === "done" || e.status === "skipped")
     .reduce((max, e) => Math.max(max, e.queue_number), 0);
 
   let foundEntry: QueueEntry | null = null;
@@ -211,7 +628,6 @@ export async function getQueueState(
   if (ticketId) {
     foundEntry = entries.find((e) => e.id === ticketId) ?? null;
 
-    // If the ticket was from an earlier date, look it up directly by ID so we can show a clear message
     if (!foundEntry) {
       if (!supabase) {
         foundEntry =
@@ -234,6 +650,8 @@ export async function getQueueState(
         queue_date: foundEntry.queue_date,
         first_name: toFirstName(foundEntry.full_name),
         status: foundEntry.status,
+        recall_count: foundEntry.recall_count ?? 0,
+        last_recalled_at: foundEntry.last_recalled_at ?? null,
         created_at: foundEntry.created_at,
       }
     : null;
@@ -241,29 +659,85 @@ export async function getQueueState(
   const { peopleAhead, isYourTurn } = computeTicketProgress(
     ticket,
     summary,
-    highestDoneNumber
+    highestResolvedNumber
   );
+
+  const estimatedWaitMinutes =
+    isYourTurn ||
+    !ticket ||
+    ticket.status === "done" ||
+    ticket.status === "skipped" ||
+    ticket.status === "cancelled"
+      ? 0
+      : peopleAhead * settings.est_minutes_per_session;
 
   return {
     summary,
+    settings,
     ticket,
     peopleAhead,
+    estimatedWaitMinutes,
     isYourTurn,
   };
 }
 
+export async function getAdminDashboardData(queueDate = getTodayQueueDate()) {
+  const [{ entries, storageMode }, settings] = await Promise.all([
+    getTodaysEntries(queueDate),
+    getQueueSettings(),
+  ]);
+
+  const summary = computeQueueSummary(entries, queueDate, storageMode, settings);
+  const analytics = computeQueueAnalytics(entries);
+
+  return {
+    queueDate,
+    summary,
+    analytics,
+    settings,
+    entries,
+  };
+}
+
+export interface JoinQueueInput {
+  fullName: string;
+  phoneNumber?: string;
+  email?: string;
+}
+
 /**
- * Safely assigns today's next `queue_number` (handling daily resets by `queue_date`)
- * and inserts the guest with `status = 'waiting'`.
+ * Safely assigns today's next `queue_number` (handling daily resets by `queue_date`),
+ * enforces open/capacity rules from `queue_settings`, and inserts with `status = 'waiting'`.
  */
-export async function joinQueue(
-  fullName: string,
-  phoneNumber: string
-): Promise<QueueEntry> {
-  const cleanName = fullName.trim();
-  const cleanPhone = phoneNumber.trim();
+export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
+  const cleanName = input.fullName.trim();
+  const cleanPhone = (input.phoneNumber ?? "").trim();
+  const cleanEmail = (input.email ?? "").trim();
   const queueDate = getTodayQueueDate();
   const supabase = getSupabaseServerClient();
+
+  const [{ entries }, settings] = await Promise.all([
+    getTodaysEntries(queueDate),
+    getQueueSettings(),
+  ]);
+
+  if (!settings.is_open) {
+    throw new QueueRuleError(settings.closed_message, 403);
+  }
+
+  const waitingCount = entries.filter((e) => e.status === "waiting").length;
+  if (
+    settings.max_waiting_capacity > 0 &&
+    waitingCount >= settings.max_waiting_capacity
+  ) {
+    throw new QueueRuleError(
+      `The queue is currently full (${settings.max_waiting_capacity} parties waiting). Please check back shortly!`,
+      409
+    );
+  }
+
+  // Ensure phone meets legacy v1 constraint (`>= 5 chars`) if DB hasn't been migrated yet
+  const persistedPhone = cleanPhone || "Not provided";
 
   if (!supabase) {
     const all = readLocalEntries();
@@ -278,8 +752,13 @@ export async function joinQueue(
       queue_date: queueDate,
       registered_time: formatRegistrationTime(nowIso),
       full_name: cleanName,
-      phone_number: cleanPhone,
+      phone_number: persistedPhone,
+      email: cleanEmail || null,
       status: "waiting",
+      recall_count: 0,
+      last_recalled_at: null,
+      called_at: null,
+      completed_at: null,
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -289,24 +768,42 @@ export async function joinQueue(
     return entry;
   }
 
-  // 1. Prefer the atomic Postgres advisory-locked RPC (`join_queue_today`)
-  const rpcResult = await supabase.rpc("join_queue_today", {
+  // 1. Try v2 4-argument atomic RPC (`join_queue_today`)
+  const rpcV2 = await supabase.rpc("join_queue_today", {
     p_full_name: cleanName,
-    p_phone_number: cleanPhone,
+    p_phone_number: persistedPhone,
     p_queue_date: queueDate,
+    p_email: cleanEmail || null,
   });
 
-  if (!rpcResult.error && rpcResult.data) {
-    const row = Array.isArray(rpcResult.data)
-      ? rpcResult.data[0]
-      : rpcResult.data;
+  if (!rpcV2.error && rpcV2.data) {
+    const row = Array.isArray(rpcV2.data) ? rpcV2.data[0] : rpcV2.data;
     if (row && row.id) {
       return row as QueueEntry;
     }
   }
 
-  // 2. Fallback if user only ran the CREATE TABLE DDL without the RPC function:
-  // Query max(queue_number) for today and retry up to 5 times on unique constraint conflict.
+  // 2. Try v1 3-argument RPC (pre-migration fallback)
+  const rpcV1 = await supabase.rpc("join_queue_today", {
+    p_full_name: cleanName,
+    p_phone_number: persistedPhone,
+    p_queue_date: queueDate,
+  });
+
+  if (!rpcV1.error && rpcV1.data) {
+    const row = Array.isArray(rpcV1.data) ? rpcV1.data[0] : rpcV1.data;
+    if (row && row.id) {
+      if (cleanEmail) {
+        await supabase
+          .from("queue_entries")
+          .update({ email: cleanEmail })
+          .eq("id", row.id);
+      }
+      return row as QueueEntry;
+    }
+  }
+
+  // 3. Direct insert fallback with retry on unique constraint conflict
   for (let attempt = 0; attempt < 5; attempt++) {
     const { data: latestRows, error: latestError } = await supabase
       .from("queue_entries")
@@ -322,15 +819,18 @@ export async function joinQueue(
     const nextNumber =
       latestRows && latestRows.length > 0 ? latestRows[0].queue_number + 1 : 1;
 
+    const payloadV2: Record<string, unknown> = {
+      queue_number: nextNumber,
+      queue_date: queueDate,
+      full_name: cleanName,
+      phone_number: persistedPhone,
+      status: "waiting",
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+    };
+
     const { data: inserted, error: insertError } = await supabase
       .from("queue_entries")
-      .insert({
-        queue_number: nextNumber,
-        queue_date: queueDate,
-        full_name: cleanName,
-        phone_number: cleanPhone,
-        status: "waiting",
-      })
+      .insert(payloadV2)
       .select("*")
       .single();
 
@@ -338,9 +838,35 @@ export async function joinQueue(
       return inserted as QueueEntry;
     }
 
-    // Postgres 23505 = unique_violation -> another guest grabbed that number simultaneously; retry
     if (insertError?.code === "23505") {
       continue;
+    }
+
+    // If email column doesn't exist yet (42703 / PGRST204), retry without email
+    if (
+      cleanEmail &&
+      (insertError?.code === "42703" ||
+        insertError?.code === "PGRST204" ||
+        insertError?.message?.includes("email"))
+    ) {
+      const { data: insertedBasic, error: basicError } = await supabase
+        .from("queue_entries")
+        .insert({
+          queue_number: nextNumber,
+          queue_date: queueDate,
+          full_name: cleanName,
+          phone_number: persistedPhone,
+          status: "waiting",
+        })
+        .select("*")
+        .single();
+
+      if (!basicError && insertedBasic) {
+        return insertedBasic as QueueEntry;
+      }
+      if (basicError?.code === "23505") {
+        continue;
+      }
     }
 
     throw new Error(
@@ -348,19 +874,22 @@ export async function joinQueue(
     );
   }
 
-  throw new Error("High traffic while assigning queue number. Please tap Join again.");
+  throw new Error(
+    "High traffic while assigning queue number. Please tap Join again."
+  );
 }
 
 /**
- * Staff action: Marks current `serving` entry as `done` and promotes the next
- * `waiting` entry for today to `serving`.
+ * Staff action: Marks current `serving` entry as `done` (stamping `completed_at`)
+ * and promotes the next `waiting` entry for today to `serving` (stamping `called_at`).
  */
-export async function callNextNumber(): Promise<{
+export async function callNextNumber(queueDate = getTodayQueueDate()): Promise<{
   nowServing: QueueEntry | null;
   summary: QueueSummary;
 }> {
-  const queueDate = getTodayQueueDate();
   const supabase = getSupabaseServerClient();
+  const settings = await getQueueSettings();
+  const nowIso = new Date().toISOString();
 
   if (!supabase) {
     const all = readLocalEntries();
@@ -369,7 +898,8 @@ export async function callNextNumber(): Promise<{
     for (const entry of all) {
       if (entry.queue_date === queueDate && entry.status === "serving") {
         entry.status = "done";
-        entry.updated_at = new Date().toISOString();
+        entry.completed_at = entry.completed_at ?? nowIso;
+        entry.updated_at = nowIso;
       }
     }
 
@@ -379,32 +909,40 @@ export async function callNextNumber(): Promise<{
 
     if (nextWaiting) {
       nextWaiting.status = "serving";
-      nextWaiting.updated_at = new Date().toISOString();
+      nextWaiting.called_at = nextWaiting.called_at ?? nowIso;
+      nextWaiting.updated_at = nowIso;
       promoted = nextWaiting;
     }
 
     writeLocalEntries(all);
-    const summary = computeQueueSummary(all, queueDate, "local-memory");
+    const summary = computeQueueSummary(all, queueDate, "local-memory", settings);
     return { nowServing: promoted, summary };
   }
 
-  // 1. Try atomic RPC first
   const rpcResult = await supabase.rpc("call_next_queue_entry", {
     p_queue_date: queueDate,
   });
 
   if (rpcResult.error) {
-    // 2. Fallback sequential update if RPC was not installed
+    // Fallback sequential update
     const { error: finishError } = await supabase
       .from("queue_entries")
-      .update({ status: "done" })
+      .update({ status: "done", completed_at: nowIso })
       .eq("queue_date", queueDate)
       .eq("status", "serving");
 
     if (finishError) {
-      throw new Error(
-        `Failed to mark current guest done: ${finishError.message}`
-      );
+      // Retry without completed_at in case DB hasn't been migrated yet
+      const { error: finishFallbackErr } = await supabase
+        .from("queue_entries")
+        .update({ status: "done" })
+        .eq("queue_date", queueDate)
+        .eq("status", "serving");
+      if (finishFallbackErr) {
+        throw new Error(
+          `Failed to mark current guest done: ${finishFallbackErr.message}`
+        );
+      }
     }
 
     const { data: waitingRows, error: waitingError } = await supabase
@@ -423,37 +961,294 @@ export async function callNextNumber(): Promise<{
       const targetId = waitingRows[0].id;
       const { error: promoteError } = await supabase
         .from("queue_entries")
-        .update({ status: "serving" })
+        .update({ status: "serving", called_at: nowIso })
         .eq("id", targetId);
 
       if (promoteError) {
-        throw new Error(`Failed to promote next guest: ${promoteError.message}`);
+        const { error: promoteFallbackErr } = await supabase
+          .from("queue_entries")
+          .update({ status: "serving" })
+          .eq("id", targetId);
+        if (promoteFallbackErr) {
+          throw new Error(
+            `Failed to promote next guest: ${promoteFallbackErr.message}`
+          );
+        }
       }
     }
   }
 
   const { entries, storageMode } = await getTodaysEntries(queueDate);
-  const summary = computeQueueSummary(entries, queueDate, storageMode);
-  const nowServing =
-    entries.find((e) => e.status === "serving") ?? null;
+  const summary = computeQueueSummary(entries, queueDate, storageMode, settings);
+  const nowServing = entries.find((e) => e.status === "serving") ?? null;
 
   return { nowServing, summary };
+}
+
+/**
+ * Staff action: Re-calls / alerts the currently serving guest (or a specific entry),
+ * incrementing `recall_count` and updating `last_recalled_at` to trigger live display/phone alerts.
+ */
+export async function recallQueueEntry(
+  entryId?: string,
+  queueDate = getTodayQueueDate()
+): Promise<QueueEntry | null> {
+  const supabase = getSupabaseServerClient();
+  const nowIso = new Date().toISOString();
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    const target = entryId
+      ? all.find((e) => e.id === entryId)
+      : all
+          .filter((e) => e.queue_date === queueDate && e.status === "serving")
+          .sort((a, b) => a.queue_number - b.queue_number)
+          .pop();
+
+    if (!target) return null;
+    target.recall_count = (target.recall_count ?? 0) + 1;
+    target.last_recalled_at = nowIso;
+    target.updated_at = nowIso;
+    writeLocalEntries(all);
+    return target;
+  }
+
+  const query = supabase.from("queue_entries").select("*");
+  const { data: targetRow, error: fetchError } = entryId
+    ? await query.eq("id", entryId).maybeSingle()
+    : await query
+        .eq("queue_date", queueDate)
+        .eq("status", "serving")
+        .order("queue_number", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+  if (fetchError) {
+    throw new Error(`Failed to locate guest for re-call: ${fetchError.message}`);
+  }
+  if (!targetRow) return null;
+
+  const currentCount =
+    typeof (targetRow as QueueEntry).recall_count === "number"
+      ? ((targetRow as QueueEntry).recall_count ?? 0)
+      : 0;
+
+  const { data: updated, error: updateError } = await supabase
+    .from("queue_entries")
+    .update({
+      recall_count: currentCount + 1,
+      last_recalled_at: nowIso,
+    })
+    .eq("id", targetRow.id)
+    .select("*")
+    .single();
+
+  if (updateError) {
+    if (
+      updateError.code === "42703" ||
+      updateError.code === "PGRST204"
+    ) {
+      throw new Error(
+        "Re-call requires the v2 Supabase migration. Run supabase/migration_v2_internal_dashboard.sql in SQL Editor."
+      );
+    }
+    throw new Error(`Failed to re-call guest: ${updateError.message}`);
+  }
+
+  return updated as QueueEntry;
+}
+
+/**
+ * Staff action: Marks a guest as No-Show / Skipped (`skipped`) and optionally calls next.
+ */
+export async function skipQueueEntry(
+  entryId?: string,
+  callNextAfter = false,
+  queueDate = getTodayQueueDate()
+): Promise<void> {
+  const supabase = getSupabaseServerClient();
+  const nowIso = new Date().toISOString();
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    const target = entryId
+      ? all.find((e) => e.id === entryId)
+      : all
+          .filter((e) => e.queue_date === queueDate && e.status === "serving")
+          .sort((a, b) => a.queue_number - b.queue_number)
+          .pop();
+
+    if (target) {
+      target.status = "skipped";
+      target.completed_at = nowIso;
+      target.updated_at = nowIso;
+      writeLocalEntries(all);
+    }
+
+    if (callNextAfter) {
+      await callNextNumber(queueDate);
+    }
+    return;
+  }
+
+  let targetId = entryId;
+  if (!targetId) {
+    const { data: servingRow } = await supabase
+      .from("queue_entries")
+      .select("id")
+      .eq("queue_date", queueDate)
+      .eq("status", "serving")
+      .order("queue_number", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    targetId = servingRow?.id;
+  }
+
+  if (targetId) {
+    const { error } = await supabase
+      .from("queue_entries")
+      .update({ status: "skipped", completed_at: nowIso })
+      .eq("id", targetId);
+
+    if (error) {
+      // Fallback for un-migrated v1 DBs where 'skipped' isn't in check constraint yet
+      if (error.code === "23514" || error.code === "42703" || error.code === "PGRST204") {
+        const { error: fallbackErr } = await supabase
+          .from("queue_entries")
+          .update({ status: error.code === "23514" ? "cancelled" : "skipped" })
+          .eq("id", targetId);
+        if (fallbackErr) {
+          throw new Error(`Failed to skip guest: ${fallbackErr.message}`);
+        }
+      } else {
+        throw new Error(`Failed to skip guest: ${error.message}`);
+      }
+    }
+  }
+
+  if (callNextAfter) {
+    await callNextNumber(queueDate);
+  }
+}
+
+/**
+ * Staff action: Marks a specific (or currently serving) guest as Completed (`done`).
+ */
+export async function completeQueueEntry(
+  entryId?: string,
+  queueDate = getTodayQueueDate()
+): Promise<void> {
+  const supabase = getSupabaseServerClient();
+  const nowIso = new Date().toISOString();
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    const target = entryId
+      ? all.find((e) => e.id === entryId)
+      : all
+          .filter((e) => e.queue_date === queueDate && e.status === "serving")
+          .sort((a, b) => a.queue_number - b.queue_number)
+          .pop();
+
+    if (target) {
+      target.status = "done";
+      target.completed_at = target.completed_at ?? nowIso;
+      target.updated_at = nowIso;
+      writeLocalEntries(all);
+    }
+    return;
+  }
+
+  let targetId = entryId;
+  if (!targetId) {
+    const { data: servingRow } = await supabase
+      .from("queue_entries")
+      .select("id")
+      .eq("queue_date", queueDate)
+      .eq("status", "serving")
+      .order("queue_number", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    targetId = servingRow?.id;
+  }
+
+  if (!targetId) return;
+
+  const { error } = await supabase
+    .from("queue_entries")
+    .update({ status: "done", completed_at: nowIso })
+    .eq("id", targetId);
+
+  if (error) {
+    if (error.code === "42703" || error.code === "PGRST204") {
+      const { error: fallbackErr } = await supabase
+        .from("queue_entries")
+        .update({ status: "done" })
+        .eq("id", targetId);
+      if (fallbackErr) {
+        throw new Error(`Failed to complete guest: ${fallbackErr.message}`);
+      }
+      return;
+    }
+    throw new Error(`Failed to complete guest: ${error.message}`);
+  }
+}
+
+/**
+ * Staff action: Moves a skipped/done guest back into `waiting` status.
+ */
+export async function requeueEntry(entryId: string): Promise<void> {
+  const supabase = getSupabaseServerClient();
+  const nowIso = new Date().toISOString();
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    const target = all.find((e) => e.id === entryId);
+    if (target) {
+      target.status = "waiting";
+      target.completed_at = null;
+      target.updated_at = nowIso;
+      writeLocalEntries(all);
+    }
+    return;
+  }
+
+  const { error } = await supabase
+    .from("queue_entries")
+    .update({ status: "waiting", completed_at: null })
+    .eq("id", entryId);
+
+  if (error) {
+    if (error.code === "42703" || error.code === "PGRST204") {
+      const { error: fallbackErr } = await supabase
+        .from("queue_entries")
+        .update({ status: "waiting" })
+        .eq("id", entryId);
+      if (fallbackErr) {
+        throw new Error(`Failed to requeue guest: ${fallbackErr.message}`);
+      }
+      return;
+    }
+    throw new Error(`Failed to requeue guest: ${error.message}`);
+  }
 }
 
 /**
  * Staff action: Resets today's queue counter safely back to #001 by clearing
  * today's `queue_entries` records.
  */
-export async function resetTodayQueue(): Promise<QueueSummary> {
-  const queueDate = getTodayQueueDate();
+export async function resetTodayQueue(
+  queueDate = getTodayQueueDate()
+): Promise<QueueSummary> {
   const supabase = getSupabaseServerClient();
+  const settings = await getQueueSettings();
 
   if (!supabase) {
     const remaining = readLocalEntries().filter(
       (e) => e.queue_date !== queueDate
     );
     writeLocalEntries(remaining);
-    return computeQueueSummary([], queueDate, "local-memory");
+    return computeQueueSummary([], queueDate, "local-memory", settings);
   }
 
   const { error } = await supabase
@@ -465,11 +1260,11 @@ export async function resetTodayQueue(): Promise<QueueSummary> {
     throw new Error(`Failed to reset today's queue: ${error.message}`);
   }
 
-  return computeQueueSummary([], queueDate, "supabase");
+  return computeQueueSummary([], queueDate, "supabase", settings);
 }
 
 /**
- * Converts today's queue entries into an RFC-4180 compliant CSV string.
+ * Converts queue entries into an RFC-4180 compliant CSV string.
  */
 export function serializeEntriesToCsv(entries: QueueEntry[]): string {
   const escapeCsvCell = (value: string | number | null | undefined): string => {
@@ -484,25 +1279,42 @@ export function serializeEntriesToCsv(entries: QueueEntry[]): string {
     "queue_number",
     "full_name",
     "phone_number",
+    "email",
     "status",
     "queue_date",
     "registered_time",
+    "wait_minutes",
+    "called_at",
+    "completed_at",
     "created_at",
   ];
 
-  const rows = entries.map((entry) =>
-    [
+  const rows = entries.map((entry) => {
+    let waitMins = "";
+    if (entry.called_at && entry.created_at) {
+      const diff =
+        (Date.parse(entry.called_at) - Date.parse(entry.created_at)) / 60000;
+      if (Number.isFinite(diff) && diff >= 0) {
+        waitMins = String(Math.round(diff * 10) / 10);
+      }
+    }
+
+    return [
       escapeCsvCell(entry.queue_number),
       escapeCsvCell(entry.full_name),
       escapeCsvCell(entry.phone_number),
+      escapeCsvCell(entry.email ?? ""),
       escapeCsvCell(entry.status),
       escapeCsvCell(entry.queue_date),
       escapeCsvCell(
         entry.registered_time || formatRegistrationTime(entry.created_at)
       ),
+      escapeCsvCell(waitMins),
+      escapeCsvCell(entry.called_at ?? ""),
+      escapeCsvCell(entry.completed_at ?? ""),
       escapeCsvCell(entry.created_at),
-    ].join(",")
-  );
+    ].join(",");
+  });
 
   // Include UTF-8 BOM so Excel on macOS/Windows opens international names cleanly
   return "\uFEFF" + [headers.join(","), ...rows].join("\r\n") + "\r\n";

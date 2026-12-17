@@ -3,11 +3,23 @@
 import React, { useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
-import { Smartphone, Sparkles, Users, Wifi } from "lucide-react";
+import {
+  BellRing,
+  Lock,
+  PauseCircle,
+  Smartphone,
+  Sparkles,
+  Users,
+  Wifi,
+} from "lucide-react";
 import { HeartCaption, RomanticFrame } from "@/components/RomanticFrame";
 import { StaffControlModal } from "@/components/StaffControlModal";
 import { useQueueRealtime } from "@/hooks/useQueueRealtime";
 import { formatQueueNumber } from "@/lib/date";
+import {
+  DEFAULT_QUEUE_SETTINGS,
+  getTitleFontClass,
+} from "@/lib/theme-presets";
 
 const emptySubscribe = () => () => {};
 
@@ -30,10 +42,15 @@ function resolveJoinUrl(runtimeOrigin: string): string {
 }
 
 export default function IPadSplitDisplayPage() {
-  const { data, isRealtimeConnected, justChangedServing, refresh } =
-    useQueueRealtime({
-      pollIntervalMs: 5000,
-    });
+  const {
+    data,
+    isRealtimeConnected,
+    justChangedServing,
+    justRecalled,
+    refresh,
+  } = useQueueRealtime({
+    pollIntervalMs: 5000,
+  });
 
   const runtimeOrigin = useSyncExternalStore(
     emptySubscribe,
@@ -43,19 +60,56 @@ export default function IPadSplitDisplayPage() {
 
   const joinUrl = useMemo(() => resolveJoinUrl(runtimeOrigin), [runtimeOrigin]);
   const summary = data?.summary ?? null;
+  const settings = data?.settings ?? DEFAULT_QUEUE_SETTINGS;
   const currentlyServing = summary?.currentlyServing ?? null;
 
+  const titleFontClass = getTitleFontClass(settings.font_preset);
+  const titleSizeClass =
+    settings.font_preset === "romantic"
+      ? "text-5xl sm:text-6xl lg:text-7xl"
+      : "text-3xl sm:text-5xl lg:text-6xl";
+
   return (
-    <RomanticFrame variant="ipad">
+    <RomanticFrame variant="ipad" settings={settings}>
       <main className="mx-auto flex min-h-dvh w-full max-w-7xl flex-col justify-between px-5 py-6 sm:px-8 sm:py-7 lg:px-12 lg:py-8">
-        {/* Top Romantic Header */}
+        {/* Top Event Header */}
         <header className="text-center">
-          <h1 className="font-script text-5xl leading-tight text-[#1D0D13] drop-shadow-[0_1px_1px_rgba(255,255,255,0.8)] sm:text-6xl lg:text-7xl">
-            Till Death Do Us Part
+          {settings.logo_url && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={settings.logo_url}
+              alt={settings.event_title}
+              className="mx-auto mb-2 max-h-14 w-auto object-contain"
+            />
+          )}
+          <h1
+            className={`${titleFontClass} ${titleSizeClass} leading-tight`}
+            style={{ color: "var(--theme-text)" }}
+          >
+            {settings.event_title}
           </h1>
-          <p className="mt-1 font-serif text-lg italic tracking-wide text-[#4A2531] sm:text-xl lg:text-2xl">
-            Strike a pose with your one true love...
-          </p>
+          {settings.event_subtitle && (
+            <p
+              className="mt-1 font-serif text-lg italic tracking-wide sm:text-xl lg:text-2xl"
+              style={{ color: "var(--theme-muted)" }}
+            >
+              {settings.event_subtitle}
+            </p>
+          )}
+
+          {settings.is_paused && (
+            <div
+              className="mx-auto mt-3 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-semibold shadow-sm"
+              style={{
+                backgroundColor: "var(--theme-card-bg)",
+                borderColor: "var(--theme-accent)",
+                color: "var(--theme-accent)",
+              }}
+            >
+              <PauseCircle className="h-4 w-4 shrink-0" />
+              <span>{settings.pause_message}</span>
+            </div>
+          )}
         </header>
 
         {/* Landscape iPad Split Display: Left QR Panel | Right Now Serving Panel */}
@@ -66,47 +120,131 @@ export default function IPadSplitDisplayPage() {
           {/* LEFT PANEL: Scannable QR Code */}
           <div className="romantic-card flex flex-col items-center justify-between rounded-[2rem] p-6 text-center sm:p-8 lg:p-10">
             <div>
-              <HeartCaption>Join The Photobooth Queue</HeartCaption>
-              <h2 className="mt-2 font-serif text-2xl font-semibold text-[#1D0D13] sm:text-3xl">
-                Scan to Claim Your Spot
+              <HeartCaption showHearts={settings.show_floating_hearts}>
+                Join The Photobooth Queue
+              </HeartCaption>
+              <h2
+                className="mt-2 font-serif text-2xl font-semibold sm:text-3xl"
+                style={{ color: "var(--theme-text)" }}
+              >
+                {settings.qr_cta_text}
               </h2>
             </div>
 
-            {/* High-Contrast QR Frame */}
+            {/* High-Contrast QR Frame or Closed / Capacity State */}
             <div className="my-5 flex flex-col items-center">
-              <div className="relative rounded-3xl border-2 border-[#9E1B32]/25 bg-white p-5 shadow-[0_14px_34px_-12px_rgba(158,27,50,0.25)] sm:p-6">
-                {/* Subtle crimson corner ticks */}
-                <span className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 border-t-2 border-l-2 border-[#9E1B32]" />
-                <span className="pointer-events-none absolute top-2.5 right-2.5 h-3.5 w-3.5 border-t-2 border-r-2 border-[#9E1B32]" />
-                <span className="pointer-events-none absolute bottom-2.5 left-2.5 h-3.5 w-3.5 border-b-2 border-l-2 border-[#9E1B32]" />
-                <span className="pointer-events-none absolute right-2.5 bottom-2.5 h-3.5 w-3.5 border-r-2 border-b-2 border-[#9E1B32]" />
+              {!settings.is_open ? (
+                <div
+                  className="flex h-56 w-56 flex-col items-center justify-center rounded-3xl border-2 p-6 text-center sm:h-60 sm:w-60"
+                  style={{
+                    borderColor: "var(--theme-border)",
+                    backgroundColor: "var(--theme-soft-tile)",
+                  }}
+                >
+                  <Lock
+                    className="h-9 w-9"
+                    style={{ color: "var(--theme-accent)" }}
+                  />
+                  <p
+                    className="mt-3 font-serif text-xl font-semibold"
+                    style={{ color: "var(--theme-text)" }}
+                  >
+                    Sign-Ups Closed
+                  </p>
+                  <p
+                    className="mt-1.5 text-xs leading-relaxed"
+                    style={{ color: "var(--theme-muted)" }}
+                  >
+                    {settings.closed_message}
+                  </p>
+                </div>
+              ) : summary?.isAtCapacity ? (
+                <div
+                  className="flex h-56 w-56 flex-col items-center justify-center rounded-3xl border-2 p-6 text-center sm:h-60 sm:w-60"
+                  style={{
+                    borderColor: "var(--theme-border)",
+                    backgroundColor: "var(--theme-soft-tile)",
+                  }}
+                >
+                  <Users
+                    className="h-9 w-9"
+                    style={{ color: "var(--theme-accent)" }}
+                  />
+                  <p
+                    className="mt-3 font-serif text-xl font-semibold"
+                    style={{ color: "var(--theme-text)" }}
+                  >
+                    Queue Currently Full
+                  </p>
+                  <p
+                    className="mt-1.5 text-xs leading-relaxed"
+                    style={{ color: "var(--theme-muted)" }}
+                  >
+                    Maximum {settings.max_waiting_capacity} parties waiting.
+                    Spots reopen as guests finish!
+                  </p>
+                </div>
+              ) : (
+                <div
+                  className="relative rounded-3xl border-2 bg-white p-5 shadow-[0_14px_34px_-12px_rgba(17,12,16,0.22)] sm:p-6"
+                  style={{ borderColor: "var(--theme-border)" }}
+                >
+                  {/* Subtle accent corner ticks */}
+                  <span
+                    className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 border-t-2 border-l-2"
+                    style={{ borderColor: "var(--theme-accent)" }}
+                  />
+                  <span
+                    className="pointer-events-none absolute top-2.5 right-2.5 h-3.5 w-3.5 border-t-2 border-r-2"
+                    style={{ borderColor: "var(--theme-accent)" }}
+                  />
+                  <span
+                    className="pointer-events-none absolute bottom-2.5 left-2.5 h-3.5 w-3.5 border-b-2 border-l-2"
+                    style={{ borderColor: "var(--theme-accent)" }}
+                  />
+                  <span
+                    className="pointer-events-none absolute right-2.5 bottom-2.5 h-3.5 w-3.5 border-r-2 border-b-2"
+                    style={{ borderColor: "var(--theme-accent)" }}
+                  />
 
-                <QRCodeSVG
-                  value={joinUrl}
-                  size={224}
-                  level="H"
-                  bgColor="#FFFFFF"
-                  fgColor="#1D0D13"
-                  marginSize={1}
-                  title="Scan to join the photobooth queue"
-                  className="h-48 w-48 sm:h-56 sm:w-56 lg:h-60 lg:w-60"
-                />
-              </div>
+                  <QRCodeSVG
+                    value={joinUrl}
+                    size={224}
+                    level="H"
+                    bgColor="#FFFFFF"
+                    fgColor="#1D0D13"
+                    marginSize={1}
+                    title="Scan to join the photobooth queue"
+                    className="h-48 w-48 sm:h-56 sm:w-56 lg:h-60 lg:w-60"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
-              <p className="inline-flex items-center justify-center gap-2 text-sm font-semibold text-[#9E1B32] sm:text-base">
+              <p
+                className="inline-flex items-center justify-center gap-2 text-sm font-semibold sm:text-base"
+                style={{ color: "var(--theme-accent)" }}
+              >
                 <Smartphone className="h-4 w-4 shrink-0" />
                 <span>Point your phone camera at the QR code</span>
               </p>
-              <p className="mx-auto max-w-xs text-xs leading-relaxed text-[#6E4753] sm:text-sm">
+              <p
+                className="mx-auto max-w-xs text-xs leading-relaxed sm:text-sm"
+                style={{ color: "var(--theme-muted)" }}
+              >
                 Works seamlessly on any Wi-Fi or mobile data — watch your live
                 place in line right from your phone.
               </p>
               <div className="pt-1">
                 <Link
                   href="/join"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#9E1B32]/20 bg-[#FDE8EE]/80 px-3.5 py-1 text-[11px] font-medium text-[#9E1B32] transition hover:border-[#9E1B32]/45 hover:bg-[#FAD2DE]/70"
+                  className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-[11px] font-medium transition hover:opacity-85"
+                  style={{
+                    borderColor: "var(--theme-border)",
+                    backgroundColor: "var(--theme-soft-tile)",
+                    color: "var(--theme-accent)",
+                  }}
                 >
                   <Wifi className="h-3 w-3" />
                   <span className="max-w-[250px] truncate">{joinUrl}</span>
@@ -118,51 +256,89 @@ export default function IPadSplitDisplayPage() {
           {/* RIGHT PANEL: Dynamic "NOW SERVING" Display */}
           <div
             className={`romantic-card flex flex-col items-center justify-between rounded-[2rem] p-6 text-center transition-all duration-500 sm:p-8 lg:p-10 ${
-              justChangedServing
-                ? "ring-4 ring-[#C92A42]/45 shadow-[0_24px_64px_-12px_rgba(201,42,66,0.38)]"
+              justChangedServing || justRecalled
+                ? "animate-crimson-halo ring-2"
                 : ""
             }`}
+            style={
+              justChangedServing || justRecalled
+                ? ({
+                    "--tw-ring-color": "var(--theme-accent-2)",
+                  } as React.CSSProperties)
+                : undefined
+            }
           >
             <div className="flex w-full flex-col items-center">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#9E1B32]/20 bg-[#FDE8EE]/85 px-3.5 py-1 text-[11px] font-semibold tracking-[0.2em] text-[#9E1B32] uppercase">
+              <div
+                className="inline-flex items-center gap-2 rounded-full border px-3.5 py-1 text-[11px] font-semibold tracking-[0.2em] uppercase"
+                style={{
+                  borderColor: "var(--theme-border)",
+                  backgroundColor: "var(--theme-soft-tile)",
+                  color: "var(--theme-accent)",
+                }}
+              >
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    isRealtimeConnected
-                      ? "animate-pulse bg-[#C92A42]"
-                      : "bg-[#9E1B32]/65"
+                    isRealtimeConnected ? "animate-pulse" : "opacity-65"
                   }`}
+                  style={{ backgroundColor: "var(--theme-accent-2)" }}
                 />
                 <span>Now Serving</span>
               </div>
-              <p className="mt-2 font-serif text-lg italic text-[#6E4753]">
-                {currentlyServing
-                  ? "Step into the booth, lovebirds"
-                  : summary && summary.waitingCount > 0
-                    ? "Guests are ready — host will call next shortly"
-                    : "Awaiting our next guests"}
-              </p>
+
+              {justRecalled && currentlyServing ? (
+                <p
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold text-white shadow-sm animate-pulse"
+                  style={{ backgroundColor: "var(--theme-accent-2)" }}
+                >
+                  <BellRing className="h-3.5 w-3.5" />
+                  <span>
+                    Paging #{formatQueueNumber(currentlyServing)} Again — Please
+                    Head to the Booth!
+                  </span>
+                </p>
+              ) : (
+                <p
+                  className="mt-2 font-serif text-lg italic"
+                  style={{ color: "var(--theme-muted)" }}
+                >
+                  {settings.is_paused
+                    ? "Photobooth paused briefly"
+                    : currentlyServing
+                      ? "Step into the booth when your number appears"
+                      : summary && summary.waitingCount > 0
+                        ? "Guests are ready — host will call next shortly"
+                        : "Awaiting our next guests"}
+                </p>
+              )}
             </div>
 
             {/* Monumental Animated Serving Number */}
             <div className="my-6 flex flex-col items-center justify-center">
               <div
-                key={currentlyServing ?? "idle"}
+                key={`${currentlyServing ?? "idle"}-${summary?.currentlyServingRecallCount ?? 0}`}
                 aria-live="polite"
                 aria-atomic="true"
                 className="animate-queue-number flex flex-col items-center"
               >
                 {currentlyServing ? (
                   <>
-                    <div className="inline-flex items-baseline justify-center font-serif font-bold tracking-tight text-[#9E1B32] tabular-nums">
-                      <span className="mr-1 text-4xl text-[#C92A42]/75 sm:text-5xl lg:text-6xl">
+                    <div
+                      className="inline-flex items-baseline justify-center font-serif font-bold tracking-tight tabular-nums"
+                      style={{ color: "var(--theme-accent)" }}
+                    >
+                      <span
+                        className="mr-1 text-4xl opacity-75 sm:text-5xl lg:text-6xl"
+                        style={{ color: "var(--theme-accent-2)" }}
+                      >
                         #
                       </span>
-                      <span className="text-8xl leading-none drop-shadow-[0_6px_20px_rgba(158,27,50,0.2)] sm:text-9xl lg:text-[8.5rem]">
+                      <span className="text-8xl leading-none sm:text-9xl lg:text-[8.5rem]">
                         {formatQueueNumber(currentlyServing)}
                       </span>
                     </div>
                     {summary?.currentlyServingName && (
-                      <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#9E1B32] to-[#C92A42] px-4 py-1 text-xs font-semibold tracking-wider text-white uppercase shadow-sm">
+                      <p className="theme-btn-primary mt-3 inline-flex items-center gap-1.5 rounded-full px-4 py-1 text-xs font-semibold tracking-wider text-white uppercase shadow-sm">
                         <Sparkles className="h-3.5 w-3.5" />
                         <span>Welcome, {summary.currentlyServingName}</span>
                       </p>
@@ -170,7 +346,10 @@ export default function IPadSplitDisplayPage() {
                   </>
                 ) : (
                   <div className="py-4">
-                    <span className="font-serif text-8xl leading-none font-semibold text-[#9E1B32]/35 sm:text-9xl">
+                    <span
+                      className="font-serif text-8xl leading-none font-semibold opacity-35 sm:text-9xl"
+                      style={{ color: "var(--theme-accent)" }}
+                    >
                       —
                     </span>
                   </div>
@@ -178,35 +357,62 @@ export default function IPadSplitDisplayPage() {
               </div>
             </div>
 
-            {/* Compact Indicators: Latest Issued Number & Total Joined Today */}
+            {/* Compact Indicators: Latest Issued, Joined Today & In Waiting */}
             <div className="w-full">
-              <div className="grid grid-cols-3 divide-x divide-[#9E1B32]/15 rounded-2xl border border-[#9E1B32]/15 bg-[#FDE8EE]/65 px-3 py-3.5">
-                <div className="px-2">
-                  <p className="text-[10px] font-semibold tracking-[0.14em] text-[#6E4753] uppercase sm:text-[11px]">
+              <div
+                className="grid grid-cols-3 divide-x rounded-2xl border px-3 py-3.5"
+                style={{
+                  borderColor: "var(--theme-border)",
+                  backgroundColor: "var(--theme-soft-tile)",
+                }}
+              >
+                <div className="px-2" style={{ borderColor: "var(--theme-border)" }}>
+                  <p
+                    className="text-[10px] font-semibold tracking-[0.14em] uppercase sm:text-[11px]"
+                    style={{ color: "var(--theme-muted)" }}
+                  >
                     Latest Issued
                   </p>
-                  <p className="mt-0.5 font-serif text-2xl font-bold text-[#1D0D13] tabular-nums sm:text-3xl">
+                  <p
+                    className="mt-0.5 font-serif text-2xl font-bold tabular-nums sm:text-3xl"
+                    style={{ color: "var(--theme-text)" }}
+                  >
                     {summary && summary.latestIssuedNumber > 0
                       ? `#${formatQueueNumber(summary.latestIssuedNumber)}`
                       : "—"}
                   </p>
                 </div>
 
-                <div className="px-2">
-                  <p className="text-[10px] font-semibold tracking-[0.14em] text-[#6E4753] uppercase sm:text-[11px]">
+                <div className="px-2" style={{ borderColor: "var(--theme-border)" }}>
+                  <p
+                    className="text-[10px] font-semibold tracking-[0.14em] uppercase sm:text-[11px]"
+                    style={{ color: "var(--theme-muted)" }}
+                  >
                     Joined Today
                   </p>
-                  <p className="mt-0.5 inline-flex items-center justify-center gap-1.5 font-serif text-2xl font-bold text-[#1D0D13] tabular-nums sm:text-3xl">
-                    <Users className="h-4 w-4 text-[#9E1B32]/75" />
+                  <p
+                    className="mt-0.5 inline-flex items-center justify-center gap-1.5 font-serif text-2xl font-bold tabular-nums sm:text-3xl"
+                    style={{ color: "var(--theme-text)" }}
+                  >
+                    <Users
+                      className="h-4 w-4 opacity-80"
+                      style={{ color: "var(--theme-accent)" }}
+                    />
                     <span>{summary?.totalJoinedToday ?? 0}</span>
                   </p>
                 </div>
 
-                <div className="px-2">
-                  <p className="text-[10px] font-semibold tracking-[0.14em] text-[#6E4753] uppercase sm:text-[11px]">
+                <div className="px-2" style={{ borderColor: "var(--theme-border)" }}>
+                  <p
+                    className="text-[10px] font-semibold tracking-[0.14em] uppercase sm:text-[11px]"
+                    style={{ color: "var(--theme-muted)" }}
+                  >
                     In Waiting
                   </p>
-                  <p className="mt-0.5 font-serif text-2xl font-bold text-[#9E1B32] tabular-nums sm:text-3xl">
+                  <p
+                    className="mt-0.5 font-serif text-2xl font-bold tabular-nums sm:text-3xl"
+                    style={{ color: "var(--theme-accent)" }}
+                  >
                     {summary?.waitingCount ?? 0}
                   </p>
                 </div>
@@ -215,20 +421,22 @@ export default function IPadSplitDisplayPage() {
           </div>
         </section>
 
-        {/* Bottom Subtle Romantic Tagline */}
+        {/* Bottom Subtle Tagline */}
         <footer className="pb-6 text-center md:pb-1">
-          <HeartCaption>
+          <HeartCaption showHearts={settings.show_floating_hearts}>
             Keep Your Phone Handy • We&apos;ll Summon You When It&apos;s Time
           </HeartCaption>
         </footer>
 
-        {/* Discreet Corner Staff / Host Controls */}
-        <StaffControlModal
-          summary={summary}
-          onQueueMutated={async () => {
-            await refresh(true);
-          }}
-        />
+        {/* Discreet Corner Staff / Host Controls (hidden when moved to internal dashboard) */}
+        {settings.show_kiosk_staff_button && (
+          <StaffControlModal
+            summary={summary}
+            onQueueMutated={async () => {
+              await refresh(true);
+            }}
+          />
+        )}
       </main>
     </RomanticFrame>
   );
