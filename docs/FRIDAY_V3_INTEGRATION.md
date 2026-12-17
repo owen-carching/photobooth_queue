@@ -34,6 +34,8 @@ VITE_PHOTOBOOTH_SUPABASE_ANON_KEY=sb_publishable_...
 ```
 
 > **Note:** `friday-v3` already uses `VITE_FRIDAY_API_URL` for your main Cloud Run API. Create a **separate** Axios instance (`photoboothApi`) using `VITE_PHOTOBOOTH_API_URL` so your main `friday` Axios interceptors/auth headers don't collide.
+>
+> **No Staff Password Prompt Needed in `friday-v3`:** Your top 3 access tiers in `friday-v3` already control who can open the Photobooth Queue page. Keep `VITE_PHOTOBOOTH_ADMIN_KEY` in `.env` so `friday-v3` sends it silently in the background (`x-admin-key` header) — staff never type a password, and outsiders cannot call `/api/admin/*` directly.
 
 ---
 
