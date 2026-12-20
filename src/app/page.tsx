@@ -1,6 +1,7 @@
 import React, { Suspense } from "react";
 import { connection } from "next/server";
 import { IPadDisplayClient } from "@/components/IPadDisplayClient";
+import { LoadingDisplay } from "@/components/LoadingDisplay";
 import { getQueueState } from "@/lib/queue-service";
 
 async function IPadDisplayLoader() {
@@ -12,11 +13,7 @@ async function IPadDisplayLoader() {
 export default function IPadSplitDisplayPage() {
   return (
     <Suspense
-      fallback={
-        <div className="flex min-h-dvh items-center justify-center bg-neutral-50 text-sm text-neutral-500">
-          Loading display...
-        </div>
-      }
+      fallback={<LoadingDisplay variant="ipad" label="Syncing live display..." />}
     >
       <IPadDisplayLoader />
     </Suspense>

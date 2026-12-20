@@ -1,5 +1,6 @@
 import React, { Suspense } from "react";
 import { connection } from "next/server";
+import { LoadingDisplay } from "@/components/LoadingDisplay";
 import { TicketLiveClient } from "@/components/TicketLiveClient";
 import { getQueueSettings } from "@/lib/queue-service";
 
@@ -12,11 +13,7 @@ async function TicketLoader() {
 export default function TicketPage() {
   return (
     <Suspense
-      fallback={
-        <div className="flex min-h-dvh items-center justify-center bg-neutral-50 text-sm text-neutral-500">
-          Loading your ticket...
-        </div>
-      }
+      fallback={<LoadingDisplay variant="mobile" label="Loading your ticket..." />}
     >
       <TicketLoader />
     </Suspense>

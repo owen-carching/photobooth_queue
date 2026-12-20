@@ -1,6 +1,7 @@
 import React, { Suspense } from "react";
 import { connection } from "next/server";
 import { JoinQueueClient } from "@/components/JoinQueueClient";
+import { LoadingDisplay } from "@/components/LoadingDisplay";
 import { getQueueState } from "@/lib/queue-service";
 
 async function JoinQueueLoader() {
@@ -17,11 +18,7 @@ async function JoinQueueLoader() {
 export default function JoinQueuePage() {
   return (
     <Suspense
-      fallback={
-        <div className="flex min-h-dvh items-center justify-center bg-neutral-50 text-sm text-neutral-500">
-          Loading queue...
-        </div>
-      }
+      fallback={<LoadingDisplay variant="mobile" label="Loading queue..." />}
     >
       <JoinQueueLoader />
     </Suspense>
