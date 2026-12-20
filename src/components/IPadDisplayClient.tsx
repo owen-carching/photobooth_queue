@@ -192,8 +192,11 @@ export function IPadDisplayClient({
                 </div>
               ) : (
                 <div
-                  className="relative rounded-3xl border-2 bg-white p-5 shadow-[0_14px_34px_-12px_rgba(17,12,16,0.22)] sm:p-6"
-                  style={{ borderColor: "var(--theme-border)" }}
+                  className="relative rounded-3xl border-2 p-5 shadow-[0_14px_34px_-12px_rgba(17,12,16,0.22)] sm:p-6"
+                  style={{
+                    borderColor: "var(--theme-border)",
+                    backgroundColor: settings.qr_bg_color,
+                  }}
                 >
                   {/* Subtle accent corner ticks */}
                   <span
@@ -217,8 +220,8 @@ export function IPadDisplayClient({
                     value={joinUrl}
                     size={224}
                     level="H"
-                    bgColor="#FFFFFF"
-                    fgColor="#1D0D13"
+                    bgColor={settings.qr_bg_color}
+                    fgColor={settings.qr_fg_color}
                     marginSize={1}
                     title="Scan to join the photobooth queue"
                     className="h-48 w-48 sm:h-56 sm:w-56 lg:h-60 lg:w-60"

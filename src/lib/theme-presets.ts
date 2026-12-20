@@ -18,6 +18,8 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   accent_color: "#9E1B32",
   accent_secondary_color: "#C92A42",
   text_primary_color: "#1D0D13",
+  qr_fg_color: "#1D0D13",
+  qr_bg_color: "#FFFFFF",
   font_preset: "romantic",
   corner_style: "roses",
   show_floating_hearts: true,

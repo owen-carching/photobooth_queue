@@ -249,6 +249,8 @@ function normalizeSettings(
       raw.text_primary_color,
       base.text_primary_color
     ),
+    qr_fg_color: sanitizeHexColor(raw.qr_fg_color, base.qr_fg_color),
+    qr_bg_color: sanitizeHexColor(raw.qr_bg_color, base.qr_bg_color),
     font_preset: sanitizeFontPreset(raw.font_preset, base.font_preset),
     corner_style: sanitizeCornerStyle(raw.corner_style, base.corner_style),
     show_floating_hearts:

@@ -52,6 +52,8 @@ export interface QueueSettings {
   accent_color: string;
   accent_secondary_color: string;
   text_primary_color: string;
+  qr_fg_color: string;
+  qr_bg_color: string;
   font_preset: FontPresetId;
   corner_style: CornerStyleId;
   show_floating_hearts: boolean;
