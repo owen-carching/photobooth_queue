@@ -60,7 +60,7 @@ export function IPadDisplayClient({
     justRecalled,
     refresh,
   } = useQueueRealtime({
-    pollIntervalMs: 5000,
+    pollIntervalMs: 30000,
     initialData,
     queueId: initialData.settings.id,
     queueSlug: initialData.settings.slug,

@@ -16,7 +16,7 @@ export function useQueueRealtime({
   ticketId = null,
   queueId = null,
   queueSlug = null,
-  pollIntervalMs = 5000,
+  pollIntervalMs = 30000,
   initialData = null,
 }: UseQueueRealtimeOptions = {}) {
   const [data, setData] = useState<TicketStateResponse | null>(initialData);
@@ -176,9 +176,12 @@ export function useQueueRealtime({
       return;
     }
 
-    const channelName = `queue_entries_live_${ticketId ?? "display"}_${Math.random()
+    const channelName = `queue_live_${queueId ?? "default"}_${ticketId ?? "display"}_${Math.random()
       .toString(36)
       .slice(2, 8)}`;
+
+    const entriesFilter = queueId ? `queue_id=eq.${queueId}` : undefined;
+    const settingsFilter = queueId ? `id=eq.${queueId}` : undefined;
 
     const channel = supabase
       .channel(channelName)
@@ -188,6 +191,7 @@ export function useQueueRealtime({
           event: "*",
           schema: "public",
           table: "queue_entries",
+          ...(entriesFilter ? { filter: entriesFilter } : {}),
         },
         () => {
           scheduleRefresh();
@@ -196,9 +200,10 @@ export function useQueueRealtime({
       .on(
         "postgres_changes",
         {
-          event: "*",
+          event: queueId ? "UPDATE" : "*",
           schema: "public",
           table: "queue_settings",
+          ...(settingsFilter ? { filter: settingsFilter } : {}),
         },
         () => {
           scheduleRefresh();
@@ -220,9 +225,9 @@ export function useQueueRealtime({
       }
       void supabase.removeChannel(channel);
     };
-  }, [ticketId, scheduleRefresh]);
+  }, [ticketId, queueId, scheduleRefresh]);
 
-  // 2. Gentle polling fallback + instant resync when unlocking phone screen
+  // 2. Lightweight 30s polling fallback + instant resync on online / focus / visibilitychange
   useEffect(() => {
     const triggerBackgroundSync = () => {
       loadQueueState()
@@ -247,11 +252,13 @@ export function useQueueRealtime({
       }
     };
 
+    window.addEventListener("online", triggerBackgroundSync);
     window.addEventListener("focus", handleVisibilityOrFocus);
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
 
     return () => {
       clearInterval(interval);
+      window.removeEventListener("online", triggerBackgroundSync);
       window.removeEventListener("focus", handleVisibilityOrFocus);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
     };

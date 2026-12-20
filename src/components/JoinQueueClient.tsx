@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -19,13 +19,19 @@ import {
   Users,
 } from "lucide-react";
 import { HeartCaption, RomanticFrame } from "@/components/RomanticFrame";
+import { useQueueRealtime } from "@/hooks/useQueueRealtime";
 import {
   DEFAULT_QUEUE_SETTINGS,
   getTitleFontClass,
 } from "@/lib/theme-presets";
-import type { QueueSettings, QueueSummary } from "@/types/queue";
+import type {
+  QueueSettings,
+  QueueSummary,
+  TicketStateResponse,
+} from "@/types/queue";
 
 export const TICKET_STORAGE_KEY = "tddup_ticket_id";
+const emptySubscribe = () => () => {};
 
 function renderJoinButtonIcon(iconName: string): React.ReactNode {
   const key = iconName.trim().toLowerCase();
@@ -57,14 +63,6 @@ export function JoinQueueClient({
 }) {
   const router = useRouter();
 
-  const [settings, setSettings] = useState<QueueSettings>(
-    initialSettings ?? DEFAULT_QUEUE_SETTINGS
-  );
-  const [summary, setSummary] = useState<QueueSummary | null>(
-    initialSummary ?? null
-  );
-  const [loadingState, setLoadingState] = useState(!initialSummary);
-
   const [fullName, setFullName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [email, setEmail] = useState("");
@@ -76,60 +74,56 @@ export function JoinQueueClient({
   }>({});
   const [submitting, setSubmitting] = useState(false);
 
-  const ticketStorageKey = settings.is_default
+  const ticketStorageKey = initialSettings.is_default
     ? TICKET_STORAGE_KEY
-    : `${TICKET_STORAGE_KEY}_${settings.slug}`;
+    : `${TICKET_STORAGE_KEY}_${initialSettings.slug}`;
 
-  const loadStatus = (signal?: AbortSignal) => {
-    let storedId: string | null = null;
-    try {
-      storedId = localStorage.getItem(ticketStorageKey);
-    } catch {
-      storedId = null;
-    }
+  const storedTicketId = useSyncExternalStore(
+    emptySubscribe,
+    () => {
+      try {
+        return localStorage.getItem(ticketStorageKey);
+      } catch {
+        return null;
+      }
+    },
+    () => null
+  );
 
-    const params = new URLSearchParams();
-    if (storedId) params.set("ticketId", storedId);
-    if (settings.id) params.set("queueId", settings.id);
-    const query = params.toString();
-    return fetch(`/api/queue/state${query ? `?${query}` : ""}`, {
-      cache: "no-store",
-      signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((payload) => {
-        if (!payload) return;
-        if (payload.settings) {
-          setSettings(payload.settings as QueueSettings);
-        }
-        if (payload.summary) {
-          setSummary(payload.summary as QueueSummary);
-        }
+  const initialData = useMemo<TicketStateResponse>(
+    () => ({
+      summary: initialSummary,
+      settings: initialSettings,
+      ticket: null,
+      peopleAhead: 0,
+      estimatedWaitMinutes: 0,
+      isYourTurn: false,
+    }),
+    [initialSettings, initialSummary]
+  );
 
-        // Redirect straight back if guest already holds an active ticket today
-        const t = payload.ticket;
-        if (
-          t &&
-          t.queue_date === payload.summary?.queueDate &&
-          (t.status === "waiting" || t.status === "serving")
-        ) {
-          router.replace(`/ticket?id=${encodeURIComponent(t.id)}`);
-        }
-      })
-      .catch(() => {
-        // Fallback to default settings if offline temporarily
-      })
-      .finally(() => {
-        setLoadingState(false);
-      });
-  };
+  const { data, loading: loadingState, refresh } = useQueueRealtime({
+    ticketId: storedTicketId,
+    queueId: initialSettings.id,
+    queueSlug: initialSettings.slug,
+    pollIntervalMs: 30000,
+    initialData,
+  });
+
+  const settings = data?.settings ?? initialSettings ?? DEFAULT_QUEUE_SETTINGS;
+  const summary = data?.summary ?? initialSummary ?? null;
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadStatus(controller.signal);
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
+    const t = data?.ticket;
+    if (
+      t &&
+      summary?.queueDate &&
+      t.queue_date === summary.queueDate &&
+      (t.status === "waiting" || t.status === "serving")
+    ) {
+      router.replace(`/ticket?id=${encodeURIComponent(t.id)}`);
+    }
+  }, [data?.ticket, summary?.queueDate, router]);
 
   const validateInputs = () => {
     const nextErrors: {
@@ -323,8 +317,7 @@ export function JoinQueueClient({
             <button
               type="button"
               onClick={() => {
-                setLoadingState(true);
-                void loadStatus();
+                void refresh(false);
               }}
               className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl border px-5 py-3 text-sm font-semibold transition hover:opacity-85"
               style={{
@@ -365,8 +358,7 @@ export function JoinQueueClient({
             <button
               type="button"
               onClick={() => {
-                setLoadingState(true);
-                void loadStatus();
+                void refresh(false);
               }}
               className="theme-btn-primary mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-semibold text-white shadow-md transition hover:brightness-105"
             >
