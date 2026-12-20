@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getTodayQueueDate } from "@/lib/date";
 import {
+  getQueueSettings,
   getTodaysEntries,
   serializeEntriesToCsv,
   verifyStaffPin,
@@ -19,8 +20,14 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const queueId = request.nextUrl.searchParams.get("queueId");
+    const slug =
+      request.nextUrl.searchParams.get("queue") ||
+      request.nextUrl.searchParams.get("slug");
+    const settings = await getQueueSettings({ queueId, slug });
+
     const queueDate = getTodayQueueDate();
-    const { entries } = await getTodaysEntries(queueDate);
+    const { entries } = await getTodaysEntries(queueDate, settings.id);
     const csv = serializeEntriesToCsv(entries);
 
     return new NextResponse(csv, {

@@ -20,7 +20,7 @@ import {
   DEFAULT_QUEUE_SETTINGS,
   getTitleFontClass,
 } from "@/lib/theme-presets";
-import type { TicketStateResponse } from "@/types/queue";
+import type { QueueSettings, TicketStateResponse } from "@/types/queue";
 
 const emptySubscribe = () => () => {};
 
@@ -29,7 +29,10 @@ const emptySubscribe = () => () => {};
  * `window.location.origin/join` during local preview if NEXT_PUBLIC_APP_URL is
  * unset or still contains the `.env.example` placeholder.
  */
-function resolveJoinUrl(runtimeOrigin: string): string {
+function resolveJoinUrl(
+  runtimeOrigin: string,
+  settings: Pick<QueueSettings, "slug" | "is_default">
+): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim() ?? "";
   const isValidConfigured =
     configured.length > 0 &&
@@ -39,7 +42,10 @@ function resolveJoinUrl(runtimeOrigin: string): string {
     /\/+$/,
     ""
   );
-  return base ? `${base}/join` : "/join";
+  const joinPath = settings.is_default
+    ? "/join"
+    : `/join/${encodeURIComponent(settings.slug)}`;
+  return base ? `${base}${joinPath}` : joinPath;
 }
 
 export function IPadDisplayClient({
@@ -56,6 +62,8 @@ export function IPadDisplayClient({
   } = useQueueRealtime({
     pollIntervalMs: 5000,
     initialData,
+    queueId: initialData.settings.id,
+    queueSlug: initialData.settings.slug,
   });
 
   const runtimeOrigin = useSyncExternalStore(
@@ -64,9 +72,12 @@ export function IPadDisplayClient({
     () => ""
   );
 
-  const joinUrl = useMemo(() => resolveJoinUrl(runtimeOrigin), [runtimeOrigin]);
   const summary = data?.summary ?? null;
   const settings = data?.settings ?? DEFAULT_QUEUE_SETTINGS;
+  const joinUrl = useMemo(
+    () => resolveJoinUrl(runtimeOrigin, settings),
+    [runtimeOrigin, settings]
+  );
   const currentlyServing = summary?.currentlyServing ?? null;
 
   const titleFontClass = getTitleFontClass(settings.font_preset);
@@ -441,6 +452,7 @@ export function IPadDisplayClient({
         {settings.show_kiosk_staff_button && (
           <StaffControlModal
             summary={summary}
+            queueId={settings.id}
             onQueueMutated={async () => {
               await refresh(true);
             }}

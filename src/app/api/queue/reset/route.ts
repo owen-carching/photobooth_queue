@@ -19,7 +19,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const summary = await resetTodayQueue();
+    const queueId =
+      typeof body?.queueId === "string"
+        ? body.queueId
+        : request.nextUrl.searchParams.get("queueId");
+    const slug =
+      typeof body?.slug === "string"
+        ? body.slug
+        : request.nextUrl.searchParams.get("queue") ||
+          request.nextUrl.searchParams.get("slug");
+
+    const summary = await resetTodayQueue(undefined, { queueId, slug });
     return NextResponse.json({ ok: true, summary });
   } catch (error) {
     const message =

@@ -6,12 +6,15 @@ import {
 } from "@/lib/admin-auth";
 import { getTodayQueueDate } from "@/lib/date";
 import {
+  buildQueueLinks,
   callNextNumber,
   completeQueueEntry,
   getAdminDashboardData,
+  QueueRuleError,
   recallQueueEntry,
   requeueEntry,
   resetTodayQueue,
+  resolvePublicBaseUrl,
   skipQueueEntry,
   updateQueueSettings,
 } from "@/lib/queue-service";
@@ -62,19 +65,29 @@ export async function POST(request: NextRequest) {
       /^\d{4}-\d{2}-\d{2}$/.test(body.queueDate.trim())
         ? body.queueDate.trim()
         : getTodayQueueDate();
+    const queueId =
+      typeof body.queueId === "string" && body.queueId.trim()
+        ? body.queueId.trim()
+        : request.nextUrl.searchParams.get("queueId");
+    const slug =
+      typeof body.slug === "string" && body.slug.trim()
+        ? body.slug.trim()
+        : request.nextUrl.searchParams.get("slug") ||
+          request.nextUrl.searchParams.get("queue");
+    const identifier = { queueId, slug };
 
     switch (action) {
       case "call_next":
-        await callNextNumber(requestedDate);
+        await callNextNumber(requestedDate, identifier);
         break;
       case "recall":
-        await recallQueueEntry(entryId, requestedDate);
+        await recallQueueEntry(entryId, requestedDate, identifier);
         break;
       case "skip":
-        await skipQueueEntry(entryId, callNextAfter, requestedDate);
+        await skipQueueEntry(entryId, callNextAfter, requestedDate, identifier);
         break;
       case "complete":
-        await completeQueueEntry(entryId, requestedDate);
+        await completeQueueEntry(entryId, requestedDate, identifier);
         break;
       case "requeue":
         if (!entryId) {
@@ -87,16 +100,16 @@ export async function POST(request: NextRequest) {
         await requeueEntry(entryId);
         break;
       case "pause":
-        await updateQueueSettings({ is_paused: true });
+        await updateQueueSettings({ is_paused: true }, identifier);
         break;
       case "resume":
-        await updateQueueSettings({ is_paused: false });
+        await updateQueueSettings({ is_paused: false }, identifier);
         break;
       case "open":
-        await updateQueueSettings({ is_open: true });
+        await updateQueueSettings({ is_open: true }, identifier);
         break;
       case "close":
-        await updateQueueSettings({ is_open: false });
+        await updateQueueSettings({ is_open: false }, identifier);
         break;
       case "reset_day":
         if (body.confirm !== "RESET") {
@@ -106,7 +119,7 @@ export async function POST(request: NextRequest) {
             { status: 400 }
           );
         }
-        await resetTodayQueue(requestedDate);
+        await resetTodayQueue(requestedDate, identifier);
         break;
       default:
         return corsJson(
@@ -116,13 +129,22 @@ export async function POST(request: NextRequest) {
         );
     }
 
-    const dashboard = await getAdminDashboardData(requestedDate);
+    const dashboard = await getAdminDashboardData(requestedDate, identifier);
+    const baseUrl = resolvePublicBaseUrl(request.nextUrl.origin);
     return corsJson(request, {
       ok: true,
       action,
       ...dashboard,
+      links: buildQueueLinks(baseUrl, dashboard.settings),
     });
   } catch (error) {
+    if (error instanceof QueueRuleError) {
+      return corsJson(
+        request,
+        { error: error.message },
+        { status: error.status }
+      );
+    }
     const message =
       error instanceof Error ? error.message : "Failed to run queue action.";
     return corsJson(request, { error: message }, { status: 500 });

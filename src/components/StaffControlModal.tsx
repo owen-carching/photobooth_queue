@@ -18,6 +18,7 @@ import type { QueueSummary } from "@/types/queue";
 
 interface StaffControlModalProps {
   summary: QueueSummary | null;
+  queueId?: string;
   onQueueMutated: () => Promise<void>;
 }
 
@@ -25,6 +26,7 @@ const SESSION_PIN_KEY = "tddup_staff_pin_session";
 
 export function StaffControlModal({
   summary,
+  queueId,
   onQueueMutated,
 }: StaffControlModalProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -124,8 +126,10 @@ export function StaffControlModal({
       const res = await fetch("/api/queue/next", {
         method: "POST",
         headers: {
+          "Content-Type": "application/json",
           "x-staff-pin": savedPin,
         },
+        body: JSON.stringify({ queueId }),
       });
       const payload = await res.json().catch(() => ({}));
 
@@ -173,7 +177,10 @@ export function StaffControlModal({
     setExportingCsv(true);
     setFeedback(null);
     try {
-      const res = await fetch("/api/queue/export", {
+      const exportUrl = queueId
+        ? `/api/queue/export?queueId=${encodeURIComponent(queueId)}`
+        : "/api/queue/export";
+      const res = await fetch(exportUrl, {
         method: "GET",
         headers: {
           "x-staff-pin": savedPin,
@@ -229,7 +236,7 @@ export function StaffControlModal({
           "Content-Type": "application/json",
           "x-staff-pin": savedPin,
         },
-        body: JSON.stringify({ confirm: "RESET" }),
+        body: JSON.stringify({ confirm: "RESET", queueId }),
       });
 
       const payload = await res.json().catch(() => ({}));

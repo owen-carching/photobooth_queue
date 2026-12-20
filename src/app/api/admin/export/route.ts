@@ -6,7 +6,12 @@ import {
   verifyAdminAuth,
 } from "@/lib/admin-auth";
 import { getTodayQueueDate } from "@/lib/date";
-import { getTodaysEntries, serializeEntriesToCsv } from "@/lib/queue-service";
+import {
+  getQueueSettings,
+  getTodaysEntries,
+  QueueRuleError,
+  serializeEntriesToCsv,
+} from "@/lib/queue-service";
 
 export async function OPTIONS(request: NextRequest) {
   return handleCorsOptions(request);
@@ -28,7 +33,13 @@ export async function GET(request: NextRequest) {
         ? requestedDate
         : getTodayQueueDate();
 
-    const { entries } = await getTodaysEntries(queueDate);
+    const queueId = request.nextUrl.searchParams.get("queueId");
+    const slug =
+      request.nextUrl.searchParams.get("slug") ||
+      request.nextUrl.searchParams.get("queue");
+    const settings = await getQueueSettings({ queueId, slug });
+
+    const { entries } = await getTodaysEntries(queueDate, settings.id);
     const csv = serializeEntriesToCsv(entries);
 
     return new NextResponse(csv, {
@@ -36,11 +47,18 @@ export async function GET(request: NextRequest) {
       headers: {
         ...getCorsHeaders(request),
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="photobooth-queue-${queueDate}.csv"`,
+        "Content-Disposition": `attachment; filename="photobooth-queue-${settings.slug}-${queueDate}.csv"`,
         "Cache-Control": "no-store, max-age=0",
       },
     });
   } catch (error) {
+    if (error instanceof QueueRuleError) {
+      return corsJson(
+        request,
+        { error: error.message },
+        { status: error.status }
+      );
+    }
     const message =
       error instanceof Error ? error.message : "Failed to export CSV.";
     return corsJson(request, { error: message }, { status: 500 });

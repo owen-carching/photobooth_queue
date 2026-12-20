@@ -5,7 +5,12 @@ import {
   verifyAdminAuth,
 } from "@/lib/admin-auth";
 import { getTodayQueueDate } from "@/lib/date";
-import { getAdminDashboardData } from "@/lib/queue-service";
+import {
+  buildQueueLinks,
+  getAdminDashboardData,
+  QueueRuleError,
+  resolvePublicBaseUrl,
+} from "@/lib/queue-service";
 
 export async function OPTIONS(request: NextRequest) {
   return handleCorsOptions(request);
@@ -27,24 +32,29 @@ export async function GET(request: NextRequest) {
         ? requestedDate
         : getTodayQueueDate();
 
-    const dashboard = await getAdminDashboardData(queueDate);
-    const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-    const fallbackOrigin = request.nextUrl.origin;
-    const baseUrl = (
-      configuredAppUrl &&
-      !configuredAppUrl.includes("your-photobooth-domain.vercel.app")
-        ? configuredAppUrl
-        : fallbackOrigin
-    ).replace(/\/+$/, "");
+    const queueId = request.nextUrl.searchParams.get("queueId");
+    const slug =
+      request.nextUrl.searchParams.get("slug") ||
+      request.nextUrl.searchParams.get("queue");
+
+    const dashboard = await getAdminDashboardData(queueDate, {
+      queueId,
+      slug,
+    });
+    const baseUrl = resolvePublicBaseUrl(request.nextUrl.origin);
 
     return corsJson(request, {
       ...dashboard,
-      links: {
-        kioskUrl: baseUrl,
-        joinUrl: `${baseUrl}/join`,
-      },
+      links: buildQueueLinks(baseUrl, dashboard.settings),
     });
   } catch (error) {
+    if (error instanceof QueueRuleError) {
+      return corsJson(
+        request,
+        { error: error.message },
+        { status: error.status }
+      );
+    }
     const message =
       error instanceof Error
         ? error.message

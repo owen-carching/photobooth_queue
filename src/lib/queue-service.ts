@@ -95,24 +95,28 @@ function writeLocalEntries(entries: QueueEntry[]): void {
   }
 }
 
-function readLocalSettings(): QueueSettings {
+function readLocalQueues(): QueueSettings[] {
   try {
     if (!fs.existsSync(LOCAL_DEV_SETTINGS_FILE)) {
-      return { ...DEFAULT_QUEUE_SETTINGS };
+      return [{ ...DEFAULT_QUEUE_SETTINGS }];
     }
     const raw = fs.readFileSync(LOCAL_DEV_SETTINGS_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<QueueSettings>;
-    return normalizeSettings(parsed);
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const list = parsed.map((item) => normalizeSettings(item as Partial<QueueSettings>));
+      return list.length > 0 ? list : [{ ...DEFAULT_QUEUE_SETTINGS }];
+    }
+    return [normalizeSettings(parsed as Partial<QueueSettings>)];
   } catch {
-    return { ...DEFAULT_QUEUE_SETTINGS };
+    return [{ ...DEFAULT_QUEUE_SETTINGS }];
   }
 }
 
-function writeLocalSettings(settings: QueueSettings): void {
+function writeLocalQueues(queues: QueueSettings[]): void {
   try {
     fs.writeFileSync(
       LOCAL_DEV_SETTINGS_FILE,
-      JSON.stringify(settings, null, 2),
+      JSON.stringify(queues, null, 2),
       "utf8"
     );
   } catch {
@@ -203,7 +207,24 @@ function normalizeSettings(
   }
 
   const normalized: QueueSettings = {
-    id: "default",
+    id:
+      typeof raw.id === "string" && raw.id.trim()
+        ? raw.id.trim()
+        : base.id,
+    slug:
+      typeof raw.slug === "string" && raw.slug.trim()
+        ? raw.slug.trim().toLowerCase().slice(0, 64)
+        : base.slug,
+    name:
+      typeof raw.name === "string" && raw.name.trim()
+        ? raw.name.trim().slice(0, 100)
+        : base.name,
+    campaign_id:
+      typeof raw.campaign_id === "string" && raw.campaign_id.trim()
+        ? raw.campaign_id.trim().slice(0, 100)
+        : null,
+    is_default:
+      typeof raw.is_default === "boolean" ? raw.is_default : base.is_default,
     event_title:
       typeof raw.event_title === "string" && raw.event_title.trim()
         ? raw.event_title.trim().slice(0, 100)
@@ -312,34 +333,275 @@ function applyEnvOverrides(settings: QueueSettings): QueueSettings {
   return settings;
 }
 
-export async function getQueueSettings(): Promise<QueueSettings> {
+export interface QueueIdentifier {
+  queueId?: string | null;
+  slug?: string | null;
+}
+
+export function resolvePublicBaseUrl(fallbackOrigin: string): string {
+  const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  return (
+    configuredAppUrl &&
+    !configuredAppUrl.includes("your-photobooth-domain.vercel.app")
+      ? configuredAppUrl
+      : fallbackOrigin
+  ).replace(/\/+$/, "");
+}
+
+export function buildQueueLinks(
+  baseUrl: string,
+  queue: Pick<QueueSettings, "slug" | "is_default">
+): { kioskUrl: string; joinUrl: string } {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  if (queue.is_default) {
+    return {
+      kioskUrl: cleanBase,
+      joinUrl: `${cleanBase}/join`,
+    };
+  }
+  return {
+    kioskUrl: `${cleanBase}/kiosk/${encodeURIComponent(queue.slug)}`,
+    joinUrl: `${cleanBase}/join/${encodeURIComponent(queue.slug)}`,
+  };
+}
+
+function sanitizeSlug(rawSlug: string): string {
+  return rawSlug
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
+
+export async function getQueueSettings(
+  identifier?: QueueIdentifier
+): Promise<QueueSettings> {
+  const queueId = identifier?.queueId?.trim() || null;
+  const slug = identifier?.slug?.trim().toLowerCase() || null;
   const supabase = getSupabaseServerClient();
+
   if (!supabase) {
-    return readLocalSettings();
+    const localQueues = readLocalQueues();
+    if (queueId) {
+      const found = localQueues.find((q) => q.id === queueId);
+      if (!found) throw new QueueRuleError("Queue not found.", 404);
+      return found;
+    }
+    if (slug) {
+      const found = localQueues.find((q) => q.slug === slug);
+      if (!found) throw new QueueRuleError("Queue not found.", 404);
+      return found;
+    }
+    return (
+      localQueues.find((q) => q.is_default) ??
+      localQueues[0] ??
+      applyEnvOverrides({ ...DEFAULT_QUEUE_SETTINGS })
+    );
   }
 
   try {
-    const { data, error } = await supabase
+    if (queueId) {
+      const { data, error } = await supabase
+        .from("queue_settings")
+        .select("*")
+        .eq("id", queueId)
+        .maybeSingle();
+
+      if (error) {
+        if (error.code === "22P02") {
+          throw new QueueRuleError("Invalid queueId format.", 400);
+        }
+        return applyEnvOverrides({ ...DEFAULT_QUEUE_SETTINGS });
+      }
+      if (!data) {
+        throw new QueueRuleError("Queue not found.", 404);
+      }
+      return normalizeSettings(data as Partial<QueueSettings>);
+    }
+
+    if (slug) {
+      const { data, error } = await supabase
+        .from("queue_settings")
+        .select("*")
+        .eq("slug", slug)
+        .maybeSingle();
+
+      if (error) {
+        if (error.code === "42703" || error.code === "PGRST204") {
+          // Pre-v4 fallback if slug column doesn't exist yet
+          if (slug === "default") {
+            return getQueueSettings();
+          }
+          throw new QueueRuleError(
+            "Multi-queue requires migration_v4_multi_queue.sql to be run in Supabase.",
+            503
+          );
+        }
+        return applyEnvOverrides({ ...DEFAULT_QUEUE_SETTINGS });
+      }
+      if (!data) {
+        throw new QueueRuleError("Queue not found.", 404);
+      }
+      return normalizeSettings(data as Partial<QueueSettings>);
+    }
+
+    // Default queue lookup (`is_default = true`, fallback to first row or legacy 'default')
+    const { data: defaultRow, error: defaultErr } = await supabase
       .from("queue_settings")
       .select("*")
-      .eq("id", "default")
+      .eq("is_default", true)
+      .limit(1)
       .maybeSingle();
 
-    if (error) {
-      // Pre-migration graceful fallback (table doesn't exist yet)
+    if (!defaultErr && defaultRow) {
+      return normalizeSettings(defaultRow as Partial<QueueSettings>);
+    }
+
+    // Fallback: pre-v4 (`id = 'default'`) or first available row
+    const { data: fallbackRow, error: fallbackErr } = await supabase
+      .from("queue_settings")
+      .select("*")
+      .limit(1)
+      .maybeSingle();
+
+    if (fallbackErr || !fallbackRow) {
       return applyEnvOverrides({ ...DEFAULT_QUEUE_SETTINGS });
     }
 
-    return normalizeSettings(data as Partial<QueueSettings> | null);
-  } catch {
+    return normalizeSettings(fallbackRow as Partial<QueueSettings>);
+  } catch (err) {
+    if (err instanceof QueueRuleError) {
+      throw err;
+    }
     return applyEnvOverrides({ ...DEFAULT_QUEUE_SETTINGS });
   }
 }
 
-export async function updateQueueSettings(
-  patch: Partial<QueueSettings> & { applyPreset?: ThemePresetId }
+export async function listQueues(): Promise<QueueSettings[]> {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    return readLocalQueues();
+  }
+
+  const { data, error } = await supabase
+    .from("queue_settings")
+    .select("*")
+    .order("is_default", { ascending: false })
+    .order("name", { ascending: true });
+
+  if (error) {
+    // Fallback if pre-v4 (no is_default / name columns yet)
+    if (error.code === "42703" || error.code === "PGRST204") {
+      const def = await getQueueSettings();
+      return [def];
+    }
+    throw new Error(`Failed to list queues: ${error.message}`);
+  }
+
+  if (!data || data.length === 0) {
+    return [applyEnvOverrides({ ...DEFAULT_QUEUE_SETTINGS })];
+  }
+
+  return data.map((row) => normalizeSettings(row as Partial<QueueSettings>));
+}
+
+export interface CreateQueueInput {
+  name: string;
+  slug: string;
+  campaign_id?: string | null;
+}
+
+export async function createQueue(
+  input: CreateQueueInput
 ): Promise<QueueSettings> {
-  const current = await getQueueSettings();
+  const cleanName = input.name?.trim();
+  const cleanSlug = sanitizeSlug(input.slug ?? "");
+  const cleanCampaignId = input.campaign_id?.trim() || null;
+
+  if (!cleanName || cleanName.length < 1) {
+    throw new QueueRuleError("Queue name is required.", 400);
+  }
+  if (!cleanSlug || cleanSlug.length < 2) {
+    throw new QueueRuleError(
+      "Queue slug must be at least 2 characters (letters, numbers, hyphens).",
+      400
+    );
+  }
+
+  // Clone theme/rules from current default queue
+  const defaultQueue = await getQueueSettings();
+  const newQueue: QueueSettings = normalizeSettings({
+    ...defaultQueue,
+    id: randomUUID(),
+    slug: cleanSlug,
+    name: cleanName.slice(0, 100),
+    campaign_id: cleanCampaignId,
+    is_default: false,
+    event_title: cleanName.slice(0, 100),
+    updated_at: new Date().toISOString(),
+  });
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) {
+    const queues = readLocalQueues();
+    if (queues.some((q) => q.slug === cleanSlug)) {
+      throw new QueueRuleError(
+        `A queue with slug "${cleanSlug}" already exists.`,
+        409
+      );
+    }
+    if (
+      cleanCampaignId &&
+      queues.some((q) => q.campaign_id === cleanCampaignId)
+    ) {
+      throw new QueueRuleError(
+        `Campaign "${cleanCampaignId}" is already linked to another queue.`,
+        409
+      );
+    }
+    queues.push(newQueue);
+    writeLocalQueues(queues);
+    return newQueue;
+  }
+
+  const { data, error } = await supabase
+    .from("queue_settings")
+    .insert(newQueue)
+    .select("*")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      const msg = error.message || "";
+      if (msg.includes("campaign_id")) {
+        throw new QueueRuleError(
+          `Campaign "${cleanCampaignId}" is already linked to another queue.`,
+          409
+        );
+      }
+      throw new QueueRuleError(
+        `A queue with slug "${cleanSlug}" already exists.`,
+        409
+      );
+    }
+    if (error.code === "42703" || error.code === "PGRST204") {
+      throw new QueueRuleError(
+        "Multi-queue requires migration_v4_multi_queue.sql to be run in Supabase SQL Editor first.",
+        503
+      );
+    }
+    throw new Error(`Failed to create queue: ${error.message}`);
+  }
+
+  return normalizeSettings(data as Partial<QueueSettings>);
+}
+
+export async function updateQueueSettings(
+  patch: Partial<QueueSettings> & { applyPreset?: ThemePresetId },
+  identifier?: QueueIdentifier
+): Promise<QueueSettings> {
+  const current = await getQueueSettings(identifier);
   let presetPatch: Partial<QueueSettings> = {};
 
   if (patch.applyPreset && patch.applyPreset !== "custom") {
@@ -358,13 +620,25 @@ export async function updateQueueSettings(
     ...current,
     ...presetPatch,
     ...patch,
-    id: "default",
+    id: current.id,
+    is_default: current.is_default,
+    slug:
+      typeof patch.slug === "string" && patch.slug.trim()
+        ? sanitizeSlug(patch.slug)
+        : current.slug,
     updated_at: new Date().toISOString(),
   });
 
   const supabase = getSupabaseServerClient();
   if (!supabase) {
-    writeLocalSettings(merged);
+    const queues = readLocalQueues();
+    const idx = queues.findIndex((q) => q.id === current.id);
+    if (idx >= 0) {
+      queues[idx] = merged;
+    } else {
+      queues.push(merged);
+    }
+    writeLocalQueues(queues);
     return merged;
   }
 
@@ -375,6 +649,12 @@ export async function updateQueueSettings(
     .single();
 
   if (error) {
+    if (error.code === "23505") {
+      throw new QueueRuleError(
+        "Slug or campaign_id conflicts with an existing queue.",
+        409
+      );
+    }
     if (error.code === "42P01" || error.code === "PGRST205") {
       throw new Error(
         "The queue_settings table does not exist yet. Run supabase/migration_v2_internal_dashboard.sql in your Supabase SQL Editor first."
@@ -591,7 +871,8 @@ export function computeTicketProgress(
 // ============================================================================
 
 export async function getTodaysEntries(
-  queueDate = getTodayQueueDate()
+  queueDate = getTodayQueueDate(),
+  queueId?: string | null
 ): Promise<{
   entries: QueueEntry[];
   storageMode: "supabase" | "local-memory";
@@ -602,19 +883,46 @@ export async function getTodaysEntries(
     const all = readLocalEntries();
     return {
       entries: all
-        .filter((e) => e.queue_date === queueDate)
+        .filter(
+          (e) =>
+            e.queue_date === queueDate &&
+            (!queueId || !e.queue_id || e.queue_id === queueId)
+        )
         .sort((a, b) => a.queue_number - b.queue_number),
       storageMode: "local-memory",
     };
   }
 
-  const { data, error } = await supabase
+  let query = supabase
     .from("queue_entries")
     .select("*")
-    .eq("queue_date", queueDate)
-    .order("queue_number", { ascending: true });
+    .eq("queue_date", queueDate);
+
+  if (queueId) {
+    query = query.eq("queue_id", queueId);
+  }
+
+  const { data, error } = await query.order("queue_number", {
+    ascending: true,
+  });
 
   if (error) {
+    // Pre-v4 fallback if queue_id column doesn't exist yet
+    if (queueId && (error.code === "42703" || error.code === "PGRST204")) {
+      const { data: legacyData, error: legacyErr } = await supabase
+        .from("queue_entries")
+        .select("*")
+        .eq("queue_date", queueDate)
+        .order("queue_number", { ascending: true });
+
+      if (legacyErr) {
+        throw new Error(`Failed to fetch today's queue: ${legacyErr.message}`);
+      }
+      return {
+        entries: (legacyData ?? []) as QueueEntry[],
+        storageMode: "supabase",
+      };
+    }
     throw new Error(`Failed to fetch today's queue: ${error.message}`);
   }
 
@@ -625,15 +933,38 @@ export async function getTodaysEntries(
 }
 
 export async function getQueueState(
-  ticketId?: string | null
+  ticketId?: string | null,
+  identifier?: QueueIdentifier
 ): Promise<TicketStateResponse> {
   const queueDate = getTodayQueueDate();
   const supabase = getSupabaseServerClient();
 
-  const [{ entries, storageMode }, settings] = await Promise.all([
-    getTodaysEntries(queueDate),
-    getQueueSettings(),
-  ]);
+  let resolvedIdentifier = identifier;
+  let preloadedTicket: QueueEntry | null = null;
+
+  // If ticketId is passed without an explicit queue identifier, infer the queue from the ticket
+  if (ticketId && !identifier?.queueId && !identifier?.slug) {
+    if (!supabase) {
+      preloadedTicket =
+        readLocalEntries().find((e) => e.id === ticketId) ?? null;
+    } else {
+      const { data } = await supabase
+        .from("queue_entries")
+        .select("*")
+        .eq("id", ticketId)
+        .maybeSingle();
+      preloadedTicket = (data as QueueEntry | null) ?? null;
+    }
+    if (preloadedTicket?.queue_id) {
+      resolvedIdentifier = { queueId: preloadedTicket.queue_id };
+    }
+  }
+
+  const settings = await getQueueSettings(resolvedIdentifier);
+  const { entries, storageMode } = await getTodaysEntries(
+    queueDate,
+    settings.id
+  );
 
   const summary = computeQueueSummary(entries, queueDate, storageMode, settings);
 
@@ -641,9 +972,9 @@ export async function getQueueState(
     .filter((e) => e.status === "done" || e.status === "skipped")
     .reduce((max, e) => Math.max(max, e.queue_number), 0);
 
-  let foundEntry: QueueEntry | null = null;
+  let foundEntry: QueueEntry | null = preloadedTicket;
 
-  if (ticketId) {
+  if (ticketId && !foundEntry) {
     foundEntry = entries.find((e) => e.id === ticketId) ?? null;
 
     if (!foundEntry) {
@@ -699,11 +1030,15 @@ export async function getQueueState(
   };
 }
 
-export async function getAdminDashboardData(queueDate = getTodayQueueDate()) {
-  const [{ entries, storageMode }, settings] = await Promise.all([
-    getTodaysEntries(queueDate),
-    getQueueSettings(),
-  ]);
+export async function getAdminDashboardData(
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
+) {
+  const settings = await getQueueSettings(identifier);
+  const { entries, storageMode } = await getTodaysEntries(
+    queueDate,
+    settings.id
+  );
 
   const summary = computeQueueSummary(entries, queueDate, storageMode, settings);
   const analytics = computeQueueAnalytics(entries);
@@ -721,6 +1056,8 @@ export interface JoinQueueInput {
   fullName: string;
   phoneNumber?: string;
   email?: string;
+  queueId?: string | null;
+  slug?: string | null;
 }
 
 /**
@@ -734,10 +1071,11 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
   const queueDate = getTodayQueueDate();
   const supabase = getSupabaseServerClient();
 
-  const [{ entries }, settings] = await Promise.all([
-    getTodaysEntries(queueDate),
-    getQueueSettings(),
-  ]);
+  const settings = await getQueueSettings({
+    queueId: input.queueId,
+    slug: input.slug,
+  });
+  const { entries } = await getTodaysEntries(queueDate, settings.id);
 
   if (!settings.is_open) {
     throw new QueueRuleError(settings.closed_message, 403);
@@ -760,12 +1098,17 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
   if (!supabase) {
     const all = readLocalEntries();
     const maxToday = all
-      .filter((e) => e.queue_date === queueDate)
+      .filter(
+        (e) =>
+          e.queue_date === queueDate &&
+          (!e.queue_id || e.queue_id === settings.id)
+      )
       .reduce((max, e) => Math.max(max, e.queue_number), 0);
 
     const nowIso = new Date().toISOString();
     const entry: QueueEntry = {
       id: randomUUID(),
+      queue_id: settings.id,
       queue_number: maxToday + 1,
       queue_date: queueDate,
       registered_time: formatRegistrationTime(nowIso),
@@ -786,7 +1129,23 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     return entry;
   }
 
-  // 1. Try v2 4-argument atomic RPC (`join_queue_today`)
+  // 1. Try v4 5-argument atomic RPC (`join_queue_today` with p_queue_id)
+  const rpcV4 = await supabase.rpc("join_queue_today", {
+    p_full_name: cleanName,
+    p_phone_number: persistedPhone,
+    p_queue_date: queueDate,
+    p_email: cleanEmail || null,
+    p_queue_id: settings.id,
+  });
+
+  if (!rpcV4.error && rpcV4.data) {
+    const row = Array.isArray(rpcV4.data) ? rpcV4.data[0] : rpcV4.data;
+    if (row && row.id) {
+      return row as QueueEntry;
+    }
+  }
+
+  // 2. Try v2 4-argument atomic RPC (pre-v4 fallback)
   const rpcV2 = await supabase.rpc("join_queue_today", {
     p_full_name: cleanName,
     p_phone_number: persistedPhone,
@@ -801,7 +1160,7 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     }
   }
 
-  // 2. Try v1 3-argument RPC (pre-migration fallback)
+  // 3. Try v1 3-argument RPC (pre-v2 fallback)
   const rpcV1 = await supabase.rpc("join_queue_today", {
     p_full_name: cleanName,
     p_phone_number: persistedPhone,
@@ -821,11 +1180,12 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     }
   }
 
-  // 3. Direct insert fallback with retry on unique constraint conflict
+  // 4. Direct insert fallback with retry on unique constraint conflict
   for (let attempt = 0; attempt < 5; attempt++) {
     const { data: latestRows, error: latestError } = await supabase
       .from("queue_entries")
       .select("queue_number")
+      .eq("queue_id", settings.id)
       .eq("queue_date", queueDate)
       .order("queue_number", { ascending: false })
       .limit(1);
@@ -838,6 +1198,7 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
       latestRows && latestRows.length > 0 ? latestRows[0].queue_number + 1 : 1;
 
     const payloadV2: Record<string, unknown> = {
+      queue_id: settings.id,
       queue_number: nextNumber,
       queue_date: queueDate,
       full_name: cleanName,
@@ -901,20 +1262,25 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
  * Staff action: Marks current `serving` entry as `done` (stamping `completed_at`)
  * and promotes the next `waiting` entry for today to `serving` (stamping `called_at`).
  */
-export async function callNextNumber(queueDate = getTodayQueueDate()): Promise<{
+export async function callNextNumber(
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
+): Promise<{
   nowServing: QueueEntry | null;
   summary: QueueSummary;
 }> {
   const supabase = getSupabaseServerClient();
-  const settings = await getQueueSettings();
+  const settings = await getQueueSettings(identifier);
   const nowIso = new Date().toISOString();
 
   if (!supabase) {
     const all = readLocalEntries();
     let promoted: QueueEntry | null = null;
+    const isTargetQueue = (e: QueueEntry) =>
+      e.queue_date === queueDate && (!e.queue_id || e.queue_id === settings.id);
 
     for (const entry of all) {
-      if (entry.queue_date === queueDate && entry.status === "serving") {
+      if (isTargetQueue(entry) && entry.status === "serving") {
         entry.status = "done";
         entry.completed_at = entry.completed_at ?? nowIso;
         entry.updated_at = nowIso;
@@ -922,7 +1288,7 @@ export async function callNextNumber(queueDate = getTodayQueueDate()): Promise<{
     }
 
     const nextWaiting = all
-      .filter((e) => e.queue_date === queueDate && e.status === "waiting")
+      .filter((e) => isTargetQueue(e) && e.status === "waiting")
       .sort((a, b) => a.queue_number - b.queue_number)[0];
 
     if (nextWaiting) {
@@ -933,12 +1299,19 @@ export async function callNextNumber(queueDate = getTodayQueueDate()): Promise<{
     }
 
     writeLocalEntries(all);
-    const summary = computeQueueSummary(all, queueDate, "local-memory", settings);
+    const queueEntries = all.filter(isTargetQueue);
+    const summary = computeQueueSummary(
+      queueEntries,
+      queueDate,
+      "local-memory",
+      settings
+    );
     return { nowServing: promoted, summary };
   }
 
   const rpcResult = await supabase.rpc("call_next_queue_entry", {
     p_queue_date: queueDate,
+    p_queue_id: settings.id,
   });
 
   if (rpcResult.error) {
@@ -946,6 +1319,7 @@ export async function callNextNumber(queueDate = getTodayQueueDate()): Promise<{
     const { error: finishError } = await supabase
       .from("queue_entries")
       .update({ status: "done", completed_at: nowIso })
+      .eq("queue_id", settings.id)
       .eq("queue_date", queueDate)
       .eq("status", "serving");
 
@@ -966,6 +1340,7 @@ export async function callNextNumber(queueDate = getTodayQueueDate()): Promise<{
     const { data: waitingRows, error: waitingError } = await supabase
       .from("queue_entries")
       .select("*")
+      .eq("queue_id", settings.id)
       .eq("queue_date", queueDate)
       .eq("status", "waiting")
       .order("queue_number", { ascending: true })
@@ -996,7 +1371,10 @@ export async function callNextNumber(queueDate = getTodayQueueDate()): Promise<{
     }
   }
 
-  const { entries, storageMode } = await getTodaysEntries(queueDate);
+  const { entries, storageMode } = await getTodaysEntries(
+    queueDate,
+    settings.id
+  );
   const summary = computeQueueSummary(entries, queueDate, storageMode, settings);
   const nowServing = entries.find((e) => e.status === "serving") ?? null;
 
@@ -1009,17 +1387,24 @@ export async function callNextNumber(queueDate = getTodayQueueDate()): Promise<{
  */
 export async function recallQueueEntry(
   entryId?: string,
-  queueDate = getTodayQueueDate()
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
 ): Promise<QueueEntry | null> {
   const supabase = getSupabaseServerClient();
   const nowIso = new Date().toISOString();
+  const settings = await getQueueSettings(identifier);
 
   if (!supabase) {
     const all = readLocalEntries();
     const target = entryId
       ? all.find((e) => e.id === entryId)
       : all
-          .filter((e) => e.queue_date === queueDate && e.status === "serving")
+          .filter(
+            (e) =>
+              e.queue_date === queueDate &&
+              (!e.queue_id || e.queue_id === settings.id) &&
+              e.status === "serving"
+          )
           .sort((a, b) => a.queue_number - b.queue_number)
           .pop();
 
@@ -1035,6 +1420,7 @@ export async function recallQueueEntry(
   const { data: targetRow, error: fetchError } = entryId
     ? await query.eq("id", entryId).maybeSingle()
     : await query
+        .eq("queue_id", settings.id)
         .eq("queue_date", queueDate)
         .eq("status", "serving")
         .order("queue_number", { ascending: false })
@@ -1082,17 +1468,24 @@ export async function recallQueueEntry(
 export async function skipQueueEntry(
   entryId?: string,
   callNextAfter = false,
-  queueDate = getTodayQueueDate()
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
 ): Promise<void> {
   const supabase = getSupabaseServerClient();
   const nowIso = new Date().toISOString();
+  const settings = await getQueueSettings(identifier);
 
   if (!supabase) {
     const all = readLocalEntries();
     const target = entryId
       ? all.find((e) => e.id === entryId)
       : all
-          .filter((e) => e.queue_date === queueDate && e.status === "serving")
+          .filter(
+            (e) =>
+              e.queue_date === queueDate &&
+              (!e.queue_id || e.queue_id === settings.id) &&
+              e.status === "serving"
+          )
           .sort((a, b) => a.queue_number - b.queue_number)
           .pop();
 
@@ -1104,7 +1497,7 @@ export async function skipQueueEntry(
     }
 
     if (callNextAfter) {
-      await callNextNumber(queueDate);
+      await callNextNumber(queueDate, identifier);
     }
     return;
   }
@@ -1114,6 +1507,7 @@ export async function skipQueueEntry(
     const { data: servingRow } = await supabase
       .from("queue_entries")
       .select("id")
+      .eq("queue_id", settings.id)
       .eq("queue_date", queueDate)
       .eq("status", "serving")
       .order("queue_number", { ascending: false })
@@ -1145,7 +1539,7 @@ export async function skipQueueEntry(
   }
 
   if (callNextAfter) {
-    await callNextNumber(queueDate);
+    await callNextNumber(queueDate, identifier);
   }
 }
 
@@ -1154,17 +1548,24 @@ export async function skipQueueEntry(
  */
 export async function completeQueueEntry(
   entryId?: string,
-  queueDate = getTodayQueueDate()
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
 ): Promise<void> {
   const supabase = getSupabaseServerClient();
   const nowIso = new Date().toISOString();
+  const settings = await getQueueSettings(identifier);
 
   if (!supabase) {
     const all = readLocalEntries();
     const target = entryId
       ? all.find((e) => e.id === entryId)
       : all
-          .filter((e) => e.queue_date === queueDate && e.status === "serving")
+          .filter(
+            (e) =>
+              e.queue_date === queueDate &&
+              (!e.queue_id || e.queue_id === settings.id) &&
+              e.status === "serving"
+          )
           .sort((a, b) => a.queue_number - b.queue_number)
           .pop();
 
@@ -1182,6 +1583,7 @@ export async function completeQueueEntry(
     const { data: servingRow } = await supabase
       .from("queue_entries")
       .select("id")
+      .eq("queue_id", settings.id)
       .eq("queue_date", queueDate)
       .eq("status", "serving")
       .order("queue_number", { ascending: false })
@@ -1256,14 +1658,19 @@ export async function requeueEntry(entryId: string): Promise<void> {
  * today's `queue_entries` records.
  */
 export async function resetTodayQueue(
-  queueDate = getTodayQueueDate()
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
 ): Promise<QueueSummary> {
   const supabase = getSupabaseServerClient();
-  const settings = await getQueueSettings();
+  const settings = await getQueueSettings(identifier);
 
   if (!supabase) {
     const remaining = readLocalEntries().filter(
-      (e) => e.queue_date !== queueDate
+      (e) =>
+        !(
+          e.queue_date === queueDate &&
+          (!e.queue_id || e.queue_id === settings.id)
+        )
     );
     writeLocalEntries(remaining);
     return computeQueueSummary([], queueDate, "local-memory", settings);
@@ -1272,6 +1679,7 @@ export async function resetTodayQueue(
   const { error } = await supabase
     .from("queue_entries")
     .delete()
+    .eq("queue_id", settings.id)
     .eq("queue_date", queueDate);
 
   if (error) {

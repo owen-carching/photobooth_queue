@@ -6,12 +6,16 @@ import type { TicketStateResponse } from "@/types/queue";
 
 interface UseQueueRealtimeOptions {
   ticketId?: string | null;
+  queueId?: string | null;
+  queueSlug?: string | null;
   pollIntervalMs?: number;
   initialData?: TicketStateResponse | null;
 }
 
 export function useQueueRealtime({
   ticketId = null,
+  queueId = null,
+  queueSlug = null,
   pollIntervalMs = 5000,
   initialData = null,
 }: UseQueueRealtimeOptions = {}) {
@@ -86,6 +90,11 @@ export function useQueueRealtime({
       if (ticketId) {
         params.set("ticketId", ticketId);
       }
+      if (queueId) {
+        params.set("queueId", queueId);
+      } else if (queueSlug) {
+        params.set("queue", queueSlug);
+      }
       const query = params.toString();
       const res = await fetch(`/api/queue/state${query ? `?${query}` : ""}`, {
         cache: "no-store",
@@ -99,7 +108,7 @@ export function useQueueRealtime({
 
       return (await res.json()) as TicketStateResponse;
     },
-    [ticketId]
+    [ticketId, queueId, queueSlug]
   );
 
   // Public refresh helper for event handlers (e.g. button clicks / staff mutations)

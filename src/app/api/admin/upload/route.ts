@@ -4,7 +4,12 @@ import {
   handleCorsOptions,
   verifyAdminAuth,
 } from "@/lib/admin-auth";
-import { updateQueueSettings } from "@/lib/queue-service";
+import {
+  buildQueueLinks,
+  QueueRuleError,
+  resolvePublicBaseUrl,
+  updateQueueSettings,
+} from "@/lib/queue-service";
 import { getSupabaseServerClient } from "@/lib/supabase";
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -49,6 +54,15 @@ export async function POST(request: NextRequest) {
     const file = formData.get("file");
     const rawSlot = formData.get("slot");
     const applyToSettings = formData.get("applyToSettings") !== "false";
+    const queueId =
+      (typeof formData.get("queueId") === "string" &&
+        String(formData.get("queueId")).trim()) ||
+      request.nextUrl.searchParams.get("queueId");
+    const slug =
+      (typeof formData.get("slug") === "string" &&
+        String(formData.get("slug")).trim()) ||
+      request.nextUrl.searchParams.get("slug") ||
+      request.nextUrl.searchParams.get("queue");
 
     if (!(file instanceof File)) {
       return corsJson(
@@ -116,16 +130,25 @@ export async function POST(request: NextRequest) {
             ? { corner_graphic_url: publicUrl, corner_style: "custom" as const }
             : { background_image_url: publicUrl };
 
-      settings = await updateQueueSettings(patch);
+      settings = await updateQueueSettings(patch, { queueId, slug });
     }
 
+    const baseUrl = resolvePublicBaseUrl(request.nextUrl.origin);
     return corsJson(request, {
       ok: true,
       slot,
       url: publicUrl,
       settings,
+      ...(settings ? { links: buildQueueLinks(baseUrl, settings) } : {}),
     });
   } catch (error) {
+    if (error instanceof QueueRuleError) {
+      return corsJson(
+        request,
+        { error: error.message },
+        { status: error.status }
+      );
+    }
     const message =
       error instanceof Error ? error.message : "Failed to upload asset.";
     return corsJson(request, { error: message }, { status: 500 });

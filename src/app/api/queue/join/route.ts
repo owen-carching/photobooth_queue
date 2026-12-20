@@ -19,7 +19,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const settings = await getQueueSettings();
+    const queueId =
+      typeof body.queueId === "string" && body.queueId.trim()
+        ? body.queueId.trim()
+        : request.nextUrl.searchParams.get("queueId");
+    const slug =
+      typeof body.slug === "string" && body.slug.trim()
+        ? body.slug.trim()
+        : request.nextUrl.searchParams.get("queue") ||
+          request.nextUrl.searchParams.get("slug");
+
+    const settings = await getQueueSettings({ queueId, slug });
     if (!settings.is_open) {
       return NextResponse.json(
         { error: settings.closed_message },
@@ -111,6 +121,7 @@ export async function POST(request: NextRequest) {
       phoneNumber:
         settings.phone_requirement === "hidden" ? "" : phoneNumber,
       email: settings.email_requirement === "hidden" ? "" : email,
+      queueId: settings.id,
     });
 
     return NextResponse.json(

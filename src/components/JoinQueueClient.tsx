@@ -76,16 +76,23 @@ export function JoinQueueClient({
   }>({});
   const [submitting, setSubmitting] = useState(false);
 
+  const ticketStorageKey = settings.is_default
+    ? TICKET_STORAGE_KEY
+    : `${TICKET_STORAGE_KEY}_${settings.slug}`;
+
   const loadStatus = (signal?: AbortSignal) => {
     let storedId: string | null = null;
     try {
-      storedId = localStorage.getItem(TICKET_STORAGE_KEY);
+      storedId = localStorage.getItem(ticketStorageKey);
     } catch {
       storedId = null;
     }
 
-    const query = storedId ? `?ticketId=${encodeURIComponent(storedId)}` : "";
-    return fetch(`/api/queue/state${query}`, {
+    const params = new URLSearchParams();
+    if (storedId) params.set("ticketId", storedId);
+    if (settings.id) params.set("queueId", settings.id);
+    const query = params.toString();
+    return fetch(`/api/queue/state${query ? `?${query}` : ""}`, {
       cache: "no-store",
       signal,
     })
@@ -192,6 +199,7 @@ export function JoinQueueClient({
           phoneNumber:
             settings.phone_requirement === "hidden" ? "" : phoneNumber.trim(),
           email: settings.email_requirement === "hidden" ? "" : email.trim(),
+          queueId: settings.id,
         }),
       });
 
@@ -218,7 +226,7 @@ export function JoinQueueClient({
       const ticketId: string = payload.entry.id;
 
       try {
-        localStorage.setItem(TICKET_STORAGE_KEY, ticketId);
+        localStorage.setItem(ticketStorageKey, ticketId);
       } catch {
         // Private browsing fallback: URL parameter still carries ticketId
       }

@@ -11,7 +11,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await callNextNumber();
+    const body = await request.json().catch(() => ({}));
+    const queueId =
+      typeof body?.queueId === "string"
+        ? body.queueId
+        : request.nextUrl.searchParams.get("queueId");
+    const slug =
+      typeof body?.slug === "string"
+        ? body.slug
+        : request.nextUrl.searchParams.get("queue") ||
+          request.nextUrl.searchParams.get("slug");
+
+    const result = await callNextNumber(undefined, { queueId, slug });
     return NextResponse.json(result);
   } catch (error) {
     const message =

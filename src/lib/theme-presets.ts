@@ -2,7 +2,11 @@ import type React from "react";
 import type { FontPresetId, QueueSettings, ThemePresetId } from "@/types/queue";
 
 export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
-  id: "default",
+  id: "00000000-0000-4000-8000-000000000001",
+  slug: "default",
+  name: "Default Queue",
+  campaign_id: null,
+  is_default: true,
   event_title: "Till Death Do Us Part",
   event_subtitle: "Strike a pose with your one true love...",
   join_subtitle: "Enter your details to claim your place...",

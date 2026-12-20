@@ -20,6 +20,7 @@ export type CornerStyleId = "roses" | "none" | "custom";
 
 export interface QueueEntry {
   id: string;
+  queue_id?: string;
   queue_number: number;
   queue_date: string; // YYYY-MM-DD
   registered_time?: string; // HH:MM:SS AM/PM (Malaysia Time)
@@ -37,6 +38,10 @@ export interface QueueEntry {
 
 export interface QueueSettings {
   id: string;
+  slug: string;
+  name: string;
+  campaign_id: string | null;
+  is_default: boolean;
   event_title: string;
   event_subtitle: string;
   join_subtitle: string;
@@ -118,6 +123,20 @@ export interface QueueAnalytics {
   averageWaitMinutes: number | null;
   peakHour: { hourLabel: string; count: number } | null;
   hourlyBreakdown: Array<{ hour: string; label: string; count: number }>;
+}
+
+export interface QueueListItem {
+  id: string;
+  slug: string;
+  name: string;
+  campaign_id: string | null;
+  is_default: boolean;
+  is_open: boolean;
+  is_paused: boolean;
+  links: {
+    kioskUrl: string;
+    joinUrl: string;
+  };
 }
 
 export interface TicketStateResponse {
