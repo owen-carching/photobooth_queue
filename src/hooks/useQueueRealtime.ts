@@ -7,14 +7,16 @@ import type { TicketStateResponse } from "@/types/queue";
 interface UseQueueRealtimeOptions {
   ticketId?: string | null;
   pollIntervalMs?: number;
+  initialData?: TicketStateResponse | null;
 }
 
 export function useQueueRealtime({
   ticketId = null,
   pollIntervalMs = 5000,
+  initialData = null,
 }: UseQueueRealtimeOptions = {}) {
-  const [data, setData] = useState<TicketStateResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [data, setData] = useState<TicketStateResponse | null>(initialData);
+  const [loading, setLoading] = useState<boolean>(!initialData);
   const [error, setError] = useState<string | null>(null);
   const [isRealtimeConnected, setIsRealtimeConnected] =
     useState<boolean>(false);
@@ -24,8 +26,16 @@ export function useQueueRealtime({
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevServingRef = useRef<number | null | undefined>(undefined);
-  const prevRecallRef = useRef<string | null | undefined>(undefined);
+  const prevServingRef = useRef<number | null | undefined>(
+    initialData ? (initialData.summary?.currentlyServing ?? null) : undefined
+  );
+  const prevRecallRef = useRef<string | null | undefined>(
+    initialData
+      ? (initialData.ticket?.last_recalled_at ??
+          initialData.summary?.currentlyServingLastRecalledAt ??
+          null)
+      : undefined
+  );
 
   const applyFetchedState = useCallback((nextData: TicketStateResponse) => {
     const nextServing = nextData.summary?.currentlyServing ?? null;

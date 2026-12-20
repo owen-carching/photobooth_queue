@@ -26,11 +26,16 @@ import {
   DEFAULT_QUEUE_SETTINGS,
   getTitleFontClass,
 } from "@/lib/theme-presets";
-import { TICKET_STORAGE_KEY } from "@/app/join/page";
+import { TICKET_STORAGE_KEY } from "@/components/JoinQueueClient";
+import type { QueueSettings } from "@/types/queue";
 
 const emptySubscribe = () => () => {};
 
-export function TicketLiveClient() {
+export function TicketLiveClient({
+  initialSettings,
+}: {
+  initialSettings?: QueueSettings;
+}) {
   const searchParams = useSearchParams();
   const queryId = searchParams.get("id");
 
@@ -67,7 +72,7 @@ export function TicketLiveClient() {
 
   const ticket = data?.ticket ?? null;
   const summary = data?.summary ?? null;
-  const settings = data?.settings ?? DEFAULT_QUEUE_SETTINGS;
+  const settings = data?.settings ?? initialSettings ?? DEFAULT_QUEUE_SETTINGS;
   const currentlyServing = summary?.currentlyServing ?? null;
 
   const peopleAhead = ticket
