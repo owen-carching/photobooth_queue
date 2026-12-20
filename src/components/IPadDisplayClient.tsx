@@ -377,32 +377,15 @@ export function IPadDisplayClient({
               </div>
             </div>
 
-            {/* Compact Indicators: Latest Issued, Joined Today & In Waiting */}
+            {/* Compact Indicators: Joined Today & In Waiting */}
             <div className="w-full">
               <div
-                className="grid grid-cols-3 divide-x rounded-2xl border px-3 py-3.5"
+                className="grid grid-cols-2 divide-x rounded-2xl border px-3 py-3.5"
                 style={{
                   borderColor: "var(--theme-border)",
                   backgroundColor: "var(--theme-soft-tile)",
                 }}
               >
-                <div className="px-2" style={{ borderColor: "var(--theme-border)" }}>
-                  <p
-                    className="text-[10px] font-semibold tracking-[0.14em] uppercase sm:text-[11px]"
-                    style={{ color: "var(--theme-muted)" }}
-                  >
-                    Latest Issued
-                  </p>
-                  <p
-                    className="mt-0.5 font-serif text-2xl font-bold tabular-nums sm:text-3xl"
-                    style={{ color: "var(--theme-text)" }}
-                  >
-                    {summary && summary.latestIssuedNumber > 0
-                      ? `#${formatQueueNumber(summary.latestIssuedNumber)}`
-                      : "—"}
-                  </p>
-                </div>
-
                 <div className="px-2" style={{ borderColor: "var(--theme-border)" }}>
                   <p
                     className="text-[10px] font-semibold tracking-[0.14em] uppercase sm:text-[11px]"
