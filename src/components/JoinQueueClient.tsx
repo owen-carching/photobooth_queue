@@ -4,6 +4,8 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  ArrowRight,
+  Camera,
   Heart,
   Loader2,
   Lock,
@@ -11,6 +13,8 @@ import {
   PauseCircle,
   Phone,
   RefreshCw,
+  Sparkles,
+  Ticket,
   User,
   Users,
 } from "lucide-react";
@@ -22,6 +26,27 @@ import {
 import type { QueueSettings, QueueSummary } from "@/types/queue";
 
 export const TICKET_STORAGE_KEY = "tddup_ticket_id";
+
+function renderJoinButtonIcon(iconName: string): React.ReactNode {
+  const key = iconName.trim().toLowerCase();
+  switch (key) {
+    case "none":
+      return null;
+    case "sparkles":
+      return <Sparkles className="h-4 w-4" />;
+    case "camera":
+      return <Camera className="h-4 w-4" />;
+    case "ticket":
+      return <Ticket className="h-4 w-4" />;
+    case "arrow-right":
+      return <ArrowRight className="h-4 w-4" />;
+    case "heart":
+    case "":
+      return <Heart className="h-4 w-4 fill-current" />;
+    default:
+      return <span aria-hidden="true">{iconName.trim()}</span>;
+  }
+}
 
 export function JoinQueueClient({
   initialSettings,
@@ -227,9 +252,14 @@ export function JoinQueueClient({
               className="mx-auto mb-2.5 max-h-12 w-auto object-contain"
             />
           )}
-          <HeartCaption showHearts={settings.show_floating_hearts}>
-            Photobooth Companion
-          </HeartCaption>
+          {settings.join_eyebrow_text && (
+            <HeartCaption
+              showHearts={settings.show_floating_hearts}
+              icon={settings.join_eyebrow_icon}
+            >
+              {settings.join_eyebrow_text}
+            </HeartCaption>
+          )}
           <h1
             className={`mt-2 ${titleFontClass} ${titleSizeClass} leading-tight`}
             style={{ color: "var(--theme-text)" }}
@@ -559,8 +589,8 @@ export function JoinQueueClient({
                     </>
                   ) : (
                     <>
-                      <Heart className="h-4 w-4 fill-current" />
-                      <span>Join Queue</span>
+                      {renderJoinButtonIcon(settings.join_button_icon)}
+                      <span>{settings.join_button_text}</span>
                     </>
                   )}
                 </button>

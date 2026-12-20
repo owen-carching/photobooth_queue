@@ -216,6 +216,22 @@ function normalizeSettings(
       typeof raw.join_subtitle === "string"
         ? raw.join_subtitle.trim().slice(0, 160)
         : base.join_subtitle,
+    join_eyebrow_text:
+      typeof raw.join_eyebrow_text === "string"
+        ? raw.join_eyebrow_text.trim().slice(0, 80)
+        : base.join_eyebrow_text,
+    join_eyebrow_icon:
+      typeof raw.join_eyebrow_icon === "string"
+        ? raw.join_eyebrow_icon.trim().slice(0, 16)
+        : base.join_eyebrow_icon,
+    join_button_text:
+      typeof raw.join_button_text === "string" && raw.join_button_text.trim()
+        ? raw.join_button_text.trim().slice(0, 60)
+        : base.join_button_text,
+    join_button_icon:
+      typeof raw.join_button_icon === "string" && raw.join_button_icon.trim()
+        ? raw.join_button_icon.trim().slice(0, 24)
+        : base.join_button_icon,
     qr_cta_text:
       typeof raw.qr_cta_text === "string" && raw.qr_cta_text.trim()
         ? raw.qr_cta_text.trim().slice(0, 100)

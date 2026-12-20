@@ -40,6 +40,10 @@ export interface QueueSettings {
   event_title: string;
   event_subtitle: string;
   join_subtitle: string;
+  join_eyebrow_text: string;
+  join_eyebrow_icon: string;
+  join_button_text: string;
+  join_button_icon: string;
   qr_cta_text: string;
   theme_preset: ThemePresetId;
   bg_color_start: string;

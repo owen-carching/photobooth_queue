@@ -317,25 +317,33 @@ export function RomanticFrame({
 export function HeartCaption({
   children,
   showHearts = true,
+  icon,
   className = "",
 }: {
   children: React.ReactNode;
   showHearts?: boolean;
+  icon?: string;
   className?: string;
 }) {
-  const glyph = showHearts ? "♥" : "✦";
+  const trimmedIcon = icon?.trim() ?? "";
+  const hideIcon = trimmedIcon.toLowerCase() === "none";
+  const glyph = trimmedIcon && !hideIcon ? trimmedIcon : showHearts ? "♥" : "✦";
   return (
     <p
       className={`inline-flex items-center justify-center gap-2 text-[11px] font-semibold tracking-[0.22em] uppercase ${className}`}
       style={{ color: "var(--theme-accent)" }}
     >
-      <span aria-hidden="true" className="opacity-80">
-        {glyph}
-      </span>
+      {!hideIcon && (
+        <span aria-hidden="true" className="opacity-80">
+          {glyph}
+        </span>
+      )}
       <span>{children}</span>
-      <span aria-hidden="true" className="opacity-80">
-        {glyph}
-      </span>
+      {!hideIcon && (
+        <span aria-hidden="true" className="opacity-80">
+          {glyph}
+        </span>
+      )}
     </p>
   );
 }
