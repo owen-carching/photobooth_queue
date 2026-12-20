@@ -474,19 +474,12 @@ export function JoinQueueClient({
                         className="w-full rounded-2xl border py-3.5 pr-4 pl-10 text-base placeholder:opacity-45 outline-none transition"
                       />
                     </div>
-                    {fieldErrors.phoneNumber ? (
+                    {fieldErrors.phoneNumber && (
                       <p
                         id="phoneNumber-error"
                         className="mt-1.5 text-xs font-medium text-[#C92A42]"
                       >
                         {fieldErrors.phoneNumber}
-                      </p>
-                    ) : (
-                      <p
-                        className="mt-1.5 text-[11px]"
-                        style={{ color: "var(--theme-muted)" }}
-                      >
-                        Used only for today&apos;s photobooth guest list.
                       </p>
                     )}
                   </div>
@@ -575,14 +568,6 @@ export function JoinQueueClient({
             </div>
           </div>
         )}
-
-        <p
-          className="mt-6 text-center text-xs"
-          style={{ color: "var(--theme-muted)" }}
-        >
-          Keep the next screen open to watch your live queue number update in
-          real time.
-        </p>
       </main>
     </RomanticFrame>
   );
