@@ -317,6 +317,10 @@ function normalizeSettings(
       typeof raw.show_floating_hearts === "boolean"
         ? raw.show_floating_hearts
         : base.show_floating_hearts,
+    floating_animation_url: sanitizeNullableUrl(
+      raw.floating_animation_url,
+      base.floating_animation_url
+    ),
     logo_url: sanitizeNullableUrl(raw.logo_url, base.logo_url),
     corner_graphic_url: sanitizeNullableUrl(
       raw.corner_graphic_url,

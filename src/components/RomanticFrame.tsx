@@ -1,4 +1,5 @@
 import React from "react";
+import { FloatingAnimationLayer } from "@/components/FloatingAnimationLayer";
 import {
   DEFAULT_QUEUE_SETTINGS,
   getThemeCssVars,
@@ -263,44 +264,12 @@ export function RomanticFrame({
           </>
         )}
 
-        {/* Subtle scattered floating heart accents (when enabled) */}
-        {activeSettings.show_floating_hearts && (
-          <>
-            <span
-              className="animate-gentle-float absolute top-[24%] left-[7%] text-sm opacity-55"
-              style={{ color: activeSettings.accent_secondary_color }}
-            >
-              ♥
-            </span>
-            <span
-              className="animate-gentle-float absolute top-[34%] right-[7%] text-xs opacity-50"
-              style={{
-                color: activeSettings.accent_secondary_color,
-                animationDelay: "1.4s",
-              }}
-            >
-              ♥
-            </span>
-            <span
-              className="animate-gentle-float absolute right-[9%] bottom-[27%] text-sm opacity-55"
-              style={{
-                color: activeSettings.accent_secondary_color,
-                animationDelay: "2.6s",
-              }}
-            >
-              ♥
-            </span>
-            <span
-              className="animate-gentle-float absolute bottom-[31%] left-[9%] text-[11px] opacity-45"
-              style={{
-                color: activeSettings.accent_secondary_color,
-                animationDelay: "0.8s",
-              }}
-            >
-              ♥
-            </span>
-          </>
-        )}
+        {/* Subtle scattered floating animation or default hearts (when enabled) */}
+        <FloatingAnimationLayer
+          enabled={activeSettings.show_floating_hearts}
+          floatingAnimationUrl={activeSettings.floating_animation_url}
+          accentSecondaryColor={activeSettings.accent_secondary_color}
+        />
       </div>
 
       {/* Foreground Content */}

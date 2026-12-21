@@ -6,7 +6,6 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   BellRing,
   Lock,
-  Smartphone,
   Sparkles,
   Users,
   Wifi,
@@ -227,35 +226,19 @@ export function IPadDisplayClient({
               )}
             </div>
 
-            <div className="space-y-2">
-              <p
-                className="inline-flex items-center justify-center gap-2 text-sm font-semibold sm:text-base"
-                style={{ color: "var(--theme-accent)" }}
+            <div className="pt-1">
+              <Link
+                href="/join"
+                className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-[11px] font-medium transition hover:opacity-85"
+                style={{
+                  borderColor: "var(--theme-border)",
+                  backgroundColor: "var(--theme-soft-tile)",
+                  color: "var(--theme-accent)",
+                }}
               >
-                <Smartphone className="h-4 w-4 shrink-0" />
-                <span>Point your phone camera at the QR code</span>
-              </p>
-              <p
-                className="mx-auto max-w-xs text-xs leading-relaxed sm:text-sm"
-                style={{ color: "var(--theme-muted)" }}
-              >
-                Works seamlessly on any Wi-Fi or mobile data — watch your live
-                place in line right from your phone.
-              </p>
-              <div className="pt-1">
-                <Link
-                  href="/join"
-                  className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-[11px] font-medium transition hover:opacity-85"
-                  style={{
-                    borderColor: "var(--theme-border)",
-                    backgroundColor: "var(--theme-soft-tile)",
-                    color: "var(--theme-accent)",
-                  }}
-                >
-                  <Wifi className="h-3 w-3" />
-                  <span className="max-w-[250px] truncate">{joinUrl}</span>
-                </Link>
-              </div>
+                <Wifi className="h-3 w-3" />
+                <span className="max-w-[250px] truncate">{joinUrl}</span>
+              </Link>
             </div>
           </div>
 

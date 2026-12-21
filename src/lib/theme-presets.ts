@@ -27,6 +27,7 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   font_preset: "romantic",
   corner_style: "roses",
   show_floating_hearts: true,
+  floating_animation_url: null,
   logo_url: null,
   corner_graphic_url: null,
   background_image_url: null,

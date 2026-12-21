@@ -67,6 +67,7 @@ export interface QueueSettings {
   font_preset: FontPresetId;
   corner_style: CornerStyleId;
   show_floating_hearts: boolean;
+  floating_animation_url: string | null;
   logo_url: string | null;
   corner_graphic_url: string | null;
   background_image_url: string | null;
