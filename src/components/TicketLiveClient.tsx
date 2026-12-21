@@ -344,22 +344,26 @@ export function TicketLiveClient({
                     {formatQueueNumber(ticket.queue_number)}
                   </span>
                 </div>
-                <p
-                  className="mt-2.5 font-serif text-base italic"
-                  style={{ color: "var(--theme-muted)" }}
-                >
-                  {isYourTurn
-                    ? "You are being served right now!"
-                    : isCompleted
-                      ? "Session completed ♥"
-                      : isSkipped
-                        ? "Marked as no-show / skipped"
-                        : peopleAhead === 0
-                          ? "You're first up next — stay close by!"
-                          : peopleAhead === 1
-                            ? "Just 1 party ahead — get your poses ready!"
-                            : "Relax & mingle — this screen updates automatically."}
-                </p>
+                {(isYourTurn ||
+                  isCompleted ||
+                  isSkipped ||
+                  peopleAhead === 0 ||
+                  peopleAhead === 1) && (
+                  <p
+                    className="mt-2.5 font-serif text-base italic"
+                    style={{ color: "var(--theme-muted)" }}
+                  >
+                    {isYourTurn
+                      ? "You are being served right now!"
+                      : isCompleted
+                        ? "Session completed ♥"
+                        : isSkipped
+                          ? "Marked as no-show / skipped"
+                          : peopleAhead === 0
+                            ? "You're first up next — stay close by!"
+                            : "Just 1 party ahead — get your poses ready!"}
+                  </p>
+                )}
               </div>
 
               {/* Live Comparison Tiles: Currently Serving & People Ahead */}
