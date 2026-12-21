@@ -1055,9 +1055,20 @@ export async function getQueueState(
     }
   }
 
+  // Never leak or redirect to a ticket belonging to a different queue when a queue was explicitly requested
+  if (
+    foundEntry &&
+    (identifier?.queueId || identifier?.slug) &&
+    foundEntry.queue_id &&
+    foundEntry.queue_id !== settings.id
+  ) {
+    foundEntry = null;
+  }
+
   const ticket: PublicTicketView | null = foundEntry
     ? {
         id: foundEntry.id,
+        queue_id: foundEntry.queue_id ?? settings.id,
         queue_number: foundEntry.queue_number,
         queue_date: foundEntry.queue_date,
         first_name: toFirstName(foundEntry.full_name),

@@ -91,6 +91,7 @@ export interface QueueSettings {
  */
 export interface PublicTicketView {
   id: string;
+  queue_id?: string | null;
   queue_number: number;
   queue_date: string;
   first_name: string;

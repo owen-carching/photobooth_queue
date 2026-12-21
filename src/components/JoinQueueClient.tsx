@@ -81,9 +81,10 @@ export function JoinQueueClient({
   }>({});
   const [submitting, setSubmitting] = useState(false);
 
-  const ticketStorageKey = initialSettings.is_default
-    ? TICKET_STORAGE_KEY
-    : `${TICKET_STORAGE_KEY}_${initialSettings.slug}`;
+  const ticketStorageKey =
+    initialSettings.id && initialSettings.id !== "default"
+      ? `${TICKET_STORAGE_KEY}_${initialSettings.id}`
+      : TICKET_STORAGE_KEY;
 
   const storedTicketId = useSyncExternalStore(
     emptySubscribe,
@@ -124,13 +125,14 @@ export function JoinQueueClient({
     const t = data?.ticket;
     if (
       t &&
+      (!t.queue_id || t.queue_id === settings.id) &&
       summary?.queueDate &&
       t.queue_date === summary.queueDate &&
       (t.status === "waiting" || t.status === "serving")
     ) {
       router.replace(`/ticket?id=${encodeURIComponent(t.id)}`);
     }
-  }, [data?.ticket, summary?.queueDate, router]);
+  }, [data?.ticket, settings.id, summary?.queueDate, router]);
 
   const validateInputs = () => {
     const nextErrors: {

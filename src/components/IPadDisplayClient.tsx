@@ -41,9 +41,10 @@ function resolveJoinUrl(
     /\/+$/,
     ""
   );
-  const joinPath = settings.is_default
-    ? "/join"
-    : `/join/${encodeURIComponent(settings.slug)}`;
+  const joinPath =
+    settings.slug && settings.slug !== "default"
+      ? `/join/${encodeURIComponent(settings.slug)}`
+      : "/join";
   return base ? `${base}${joinPath}` : joinPath;
 }
 
