@@ -7,6 +7,7 @@ export type QueueStatus =
 
 export type FieldRequirement = "required" | "optional" | "hidden";
 export type QueueMode = "individual" | "group" | "both";
+export type ResetMode = "daily" | "continuous";
 
 export type ThemePresetId =
   | "romantic-gothic"
@@ -78,6 +79,9 @@ export interface QueueSettings {
   phone_requirement: FieldRequirement;
   email_requirement: FieldRequirement;
   queue_mode: QueueMode;
+  reset_mode: ResetMode;
+  event_start_date: string | null;
+  event_end_date: string | null;
   show_kiosk_staff_button: boolean;
   updated_at?: string;
 }

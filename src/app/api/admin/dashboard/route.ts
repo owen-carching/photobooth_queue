@@ -32,15 +32,23 @@ export async function GET(request: NextRequest) {
         ? requestedDate
         : getTodayQueueDate();
 
+    const rawStart = request.nextUrl.searchParams.get("startDate")?.trim();
+    const rawEnd = request.nextUrl.searchParams.get("endDate")?.trim();
+    const startDate =
+      rawStart && /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : null;
+    const endDate =
+      rawEnd && /^\d{4}-\d{2}-\d{2}$/.test(rawEnd) ? rawEnd : null;
+
     const queueId = request.nextUrl.searchParams.get("queueId");
     const slug =
       request.nextUrl.searchParams.get("slug") ||
       request.nextUrl.searchParams.get("queue");
 
-    const dashboard = await getAdminDashboardData(queueDate, {
-      queueId,
-      slug,
-    });
+    const dashboard = await getAdminDashboardData(
+      queueDate,
+      { queueId, slug },
+      startDate && endDate ? { startDate, endDate } : undefined
+    );
     const baseUrl = resolvePublicBaseUrl(request.nextUrl.origin);
 
     return corsJson(request, {

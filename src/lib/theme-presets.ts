@@ -39,6 +39,9 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   phone_requirement: "required",
   email_requirement: "hidden",
   queue_mode: "both",
+  reset_mode: "daily",
+  event_start_date: null,
+  event_end_date: null,
   show_kiosk_staff_button: true,
 };
 

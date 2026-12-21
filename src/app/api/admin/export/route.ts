@@ -7,6 +7,7 @@ import {
 } from "@/lib/admin-auth";
 import { getTodayQueueDate } from "@/lib/date";
 import {
+  getEntriesByDateRange,
   getQueueSettings,
   getTodaysEntries,
   QueueRuleError,
@@ -33,21 +34,34 @@ export async function GET(request: NextRequest) {
         ? requestedDate
         : getTodayQueueDate();
 
+    const rawStart = request.nextUrl.searchParams.get("startDate")?.trim();
+    const rawEnd = request.nextUrl.searchParams.get("endDate")?.trim();
+    const startDate =
+      rawStart && /^\d{4}-\d{2}-\d{2}$/.test(rawStart) ? rawStart : null;
+    const endDate =
+      rawEnd && /^\d{4}-\d{2}-\d{2}$/.test(rawEnd) ? rawEnd : null;
+    const isRangeMode = Boolean(startDate && endDate);
+
     const queueId = request.nextUrl.searchParams.get("queueId");
     const slug =
       request.nextUrl.searchParams.get("slug") ||
       request.nextUrl.searchParams.get("queue");
     const settings = await getQueueSettings({ queueId, slug });
 
-    const { entries } = await getTodaysEntries(queueDate, settings.id);
+    const { entries } = isRangeMode
+      ? await getEntriesByDateRange(startDate!, endDate!, settings.id)
+      : await getTodaysEntries(queueDate, settings.id);
     const csv = serializeEntriesToCsv(entries);
+    const filename = isRangeMode
+      ? `photobooth-queue-${settings.slug}-${startDate}-to-${endDate}.csv`
+      : `photobooth-queue-${settings.slug}-${queueDate}.csv`;
 
     return new NextResponse(csv, {
       status: 200,
       headers: {
         ...getCorsHeaders(request),
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="photobooth-queue-${settings.slug}-${queueDate}.csv"`,
+        "Content-Disposition": `attachment; filename="${filename}"`,
         "Cache-Control": "no-store, max-age=0",
       },
     });

@@ -19,6 +19,7 @@ import type {
   QueueMode,
   QueueSettings,
   QueueSummary,
+  ResetMode,
   ThemePresetId,
   TicketStateResponse,
 } from "@/types/queue";
@@ -152,6 +153,24 @@ function sanitizeQueueMode(value: unknown, fallback: QueueMode): QueueMode {
     return value;
   }
   return fallback;
+}
+
+function sanitizeResetMode(value: unknown, fallback: ResetMode): ResetMode {
+  if (value === "daily" || value === "continuous") {
+    return value;
+  }
+  return fallback;
+}
+
+function sanitizeNullableDate(
+  value: unknown,
+  fallback: string | null
+): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : fallback;
 }
 
 function getEffectiveSortOrder(entry: Pick<QueueEntry, "sort_order" | "queue_number">): number {
@@ -337,6 +356,15 @@ function normalizeSettings(
       base.email_requirement
     ),
     queue_mode: sanitizeQueueMode(raw.queue_mode, base.queue_mode),
+    reset_mode: sanitizeResetMode(raw.reset_mode, base.reset_mode),
+    event_start_date: sanitizeNullableDate(
+      raw.event_start_date,
+      base.event_start_date
+    ),
+    event_end_date: sanitizeNullableDate(
+      raw.event_end_date,
+      base.event_end_date
+    ),
     show_kiosk_staff_button:
       typeof raw.show_kiosk_staff_button === "boolean"
         ? raw.show_kiosk_staff_button
@@ -701,10 +729,15 @@ export function computeQueueSummary(
   entries: QueueEntry[],
   queueDate: string,
   storageMode: "supabase" | "local-memory",
-  settings: QueueSettings = DEFAULT_QUEUE_SETTINGS
+  settings: QueueSettings = DEFAULT_QUEUE_SETTINGS,
+  options?: { ignoreDateFilter?: boolean }
 ): QueueSummary {
   const todaysEntries = entries
-    .filter((e) => e.queue_date === queueDate && e.status !== "cancelled")
+    .filter(
+      (e) =>
+        (options?.ignoreDateFilter || e.queue_date === queueDate) &&
+        e.status !== "cancelled"
+    )
     .sort((a, b) => a.queue_number - b.queue_number);
 
   const servingEntries = todaysEntries.filter((e) => e.status === "serving");
@@ -1060,21 +1093,81 @@ export async function getQueueState(
   };
 }
 
+export async function getEntriesByDateRange(
+  startDate: string,
+  endDate: string,
+  queueId?: string | null
+): Promise<{
+  entries: QueueEntry[];
+  storageMode: "supabase" | "local-memory";
+}> {
+  const supabase = getSupabaseServerClient();
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    return {
+      entries: sortEntriesForDisplay(
+        all.filter(
+          (e) =>
+            e.queue_date >= startDate &&
+            e.queue_date <= endDate &&
+            (!queueId || !e.queue_id || e.queue_id === queueId)
+        )
+      ),
+      storageMode: "local-memory",
+    };
+  }
+
+  let query = supabase
+    .from("queue_entries")
+    .select("*")
+    .gte("queue_date", startDate)
+    .lte("queue_date", endDate);
+
+  if (queueId) {
+    query = query.eq("queue_id", queueId);
+  }
+
+  const { data, error } = await query
+    .order("queue_date", { ascending: true })
+    .order("queue_number", { ascending: true });
+
+  if (error) {
+    throw new Error(`Failed to fetch queue range: ${error.message}`);
+  }
+
+  return {
+    entries: sortEntriesForDisplay((data ?? []) as QueueEntry[]),
+    storageMode: "supabase",
+  };
+}
+
 export async function getAdminDashboardData(
   queueDate = getTodayQueueDate(),
-  identifier?: QueueIdentifier
+  identifier?: QueueIdentifier,
+  dateRange?: { startDate?: string | null; endDate?: string | null }
 ) {
   const settings = await getQueueSettings(identifier);
-  const { entries, storageMode } = await getTodaysEntries(
-    queueDate,
-    settings.id
-  );
+  const startDate = dateRange?.startDate?.trim() || null;
+  const endDate = dateRange?.endDate?.trim() || null;
+  const isRangeMode = Boolean(startDate && endDate);
 
-  const summary = computeQueueSummary(entries, queueDate, storageMode, settings);
+  const { entries, storageMode } = isRangeMode
+    ? await getEntriesByDateRange(startDate!, endDate!, settings.id)
+    : await getTodaysEntries(queueDate, settings.id);
+
+  const summary = computeQueueSummary(
+    entries,
+    queueDate,
+    storageMode,
+    settings,
+    { ignoreDateFilter: isRangeMode }
+  );
   const analytics = computeQueueAnalytics(entries);
 
   return {
-    queueDate,
+    queueDate: isRangeMode ? startDate! : queueDate,
+    ...(isRangeMode ? { startDate, endDate } : {}),
     summary,
     analytics,
     settings,
@@ -1126,15 +1219,29 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
 
   if (!supabase) {
     const all = readLocalEntries();
-    const maxToday = all
-      .filter(
-        (e) =>
-          e.queue_date === queueDate &&
-          (!e.queue_id || e.queue_id === settings.id)
-      )
+    const maxNumber = all
+      .filter((e) => {
+        if (e.queue_id && e.queue_id !== settings.id) return false;
+        if (settings.reset_mode === "continuous") {
+          if (
+            settings.event_start_date &&
+            e.queue_date < settings.event_start_date
+          ) {
+            return false;
+          }
+          if (
+            settings.event_end_date &&
+            e.queue_date > settings.event_end_date
+          ) {
+            return false;
+          }
+          return true;
+        }
+        return e.queue_date === queueDate;
+      })
       .reduce((max, e) => Math.max(max, e.queue_number), 0);
 
-    const nextNumber = maxToday + 1;
+    const nextNumber = maxNumber + 1;
     const nowIso = new Date().toISOString();
     const entry: QueueEntry = {
       id: randomUUID(),
@@ -1233,11 +1340,23 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
 
   // 5. Direct insert fallback with retry on unique constraint conflict
   for (let attempt = 0; attempt < 5; attempt++) {
-    const { data: latestRows, error: latestError } = await supabase
+    let counterQuery = supabase
       .from("queue_entries")
       .select("queue_number")
-      .eq("queue_id", settings.id)
-      .eq("queue_date", queueDate)
+      .eq("queue_id", settings.id);
+
+    if (settings.reset_mode === "continuous") {
+      if (settings.event_start_date) {
+        counterQuery = counterQuery.gte("queue_date", settings.event_start_date);
+      }
+      if (settings.event_end_date) {
+        counterQuery = counterQuery.lte("queue_date", settings.event_end_date);
+      }
+    } else {
+      counterQuery = counterQuery.eq("queue_date", queueDate);
+    }
+
+    const { data: latestRows, error: latestError } = await counterQuery
       .order("queue_number", { ascending: false })
       .limit(1);
 
