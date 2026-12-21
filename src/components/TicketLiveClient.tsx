@@ -27,14 +27,16 @@ import {
   getTitleFontClass,
 } from "@/lib/theme-presets";
 import { TICKET_STORAGE_KEY } from "@/components/JoinQueueClient";
-import type { QueueSettings } from "@/types/queue";
+import type { QueueSettings, TicketStateResponse } from "@/types/queue";
 
 const emptySubscribe = () => () => {};
 
 export function TicketLiveClient({
   initialSettings,
+  initialData = null,
 }: {
   initialSettings?: QueueSettings;
+  initialData?: TicketStateResponse | null;
 }) {
   const searchParams = useSearchParams();
   const queryId = searchParams.get("id");
@@ -67,7 +69,13 @@ export function TicketLiveClient({
   const { data, loading, error, isRealtimeConnected, justRecalled, refresh } =
     useQueueRealtime({
       ticketId: resolvedTicketId,
+      queueId:
+        initialData?.settings?.id ??
+        (initialSettings?.id && initialSettings.id !== "default"
+          ? initialSettings.id
+          : null),
       pollIntervalMs: 5000,
+      initialData,
     });
 
   const ticket = data?.ticket ?? null;

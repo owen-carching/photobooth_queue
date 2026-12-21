@@ -20,14 +20,18 @@ export async function POST(request: NextRequest) {
     }
 
     const queueId =
-      typeof body.queueId === "string" && body.queueId.trim()
-        ? body.queueId.trim()
-        : request.nextUrl.searchParams.get("queueId");
+      (typeof body.queueId === "string" && body.queueId.trim()) ||
+      (typeof body.queue_id === "string" && body.queue_id.trim()) ||
+      request.nextUrl.searchParams.get("queueId")?.trim() ||
+      null;
     const slug =
-      typeof body.slug === "string" && body.slug.trim()
-        ? body.slug.trim()
-        : request.nextUrl.searchParams.get("queue") ||
-          request.nextUrl.searchParams.get("slug");
+      (typeof body.slug === "string" && body.slug.trim()) ||
+      (typeof body.queueSlug === "string" && body.queueSlug.trim()) ||
+      (typeof body.queue === "string" && body.queue.trim()) ||
+      request.nextUrl.searchParams.get("queue")?.trim() ||
+      request.nextUrl.searchParams.get("slug")?.trim() ||
+      request.nextUrl.searchParams.get("queueSlug")?.trim() ||
+      null;
 
     const settings = await getQueueSettings({ queueId, slug });
     if (!settings.is_open) {
@@ -176,12 +180,14 @@ export async function POST(request: NextRequest) {
       partySize,
       groupRelation,
       queueId: settings.id,
+      slug: settings.slug,
     });
 
     return NextResponse.json(
       {
         entry: {
           id: entry.id,
+          queue_id: entry.queue_id ?? settings.id,
           queue_number: entry.queue_number,
           queue_date: entry.queue_date,
           status: entry.status,

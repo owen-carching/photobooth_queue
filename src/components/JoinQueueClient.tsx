@@ -213,6 +213,7 @@ export function JoinQueueClient({
                 ? groupRelation
                 : null,
           queueId: settings.id,
+          slug: settings.slug,
         }),
       });
 

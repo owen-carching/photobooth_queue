@@ -1283,6 +1283,13 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
   if (!rpcV5.error && rpcV5.data) {
     const row = Array.isArray(rpcV5.data) ? rpcV5.data[0] : rpcV5.data;
     if (row && row.id) {
+      if (!row.queue_id) {
+        await supabase
+          .from("queue_entries")
+          .update({ queue_id: settings.id })
+          .eq("id", row.id);
+        row.queue_id = settings.id;
+      }
       return row as QueueEntry;
     }
   }
@@ -1299,42 +1306,58 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
   if (!rpcV4.error && rpcV4.data) {
     const row = Array.isArray(rpcV4.data) ? rpcV4.data[0] : rpcV4.data;
     if (row && row.id) {
-      return row as QueueEntry;
-    }
-  }
-
-  // 3. Try v2 4-argument atomic RPC (pre-v4 fallback)
-  const rpcV2 = await supabase.rpc("join_queue_today", {
-    p_full_name: cleanName,
-    p_phone_number: persistedPhone,
-    p_queue_date: queueDate,
-    p_email: cleanEmail || null,
-  });
-
-  if (!rpcV2.error && rpcV2.data) {
-    const row = Array.isArray(rpcV2.data) ? rpcV2.data[0] : rpcV2.data;
-    if (row && row.id) {
-      return row as QueueEntry;
-    }
-  }
-
-  // 4. Try v1 3-argument RPC (pre-v2 fallback)
-  const rpcV1 = await supabase.rpc("join_queue_today", {
-    p_full_name: cleanName,
-    p_phone_number: persistedPhone,
-    p_queue_date: queueDate,
-  });
-
-  if (!rpcV1.error && rpcV1.data) {
-    const row = Array.isArray(rpcV1.data) ? rpcV1.data[0] : rpcV1.data;
-    if (row && row.id) {
-      if (cleanEmail) {
+      if (!row.queue_id) {
         await supabase
           .from("queue_entries")
-          .update({ email: cleanEmail })
+          .update({ queue_id: settings.id })
           .eq("id", row.id);
+        row.queue_id = settings.id;
       }
       return row as QueueEntry;
+    }
+  }
+
+  // 3. Legacy v2/v1 RPC fallbacks only apply to the default queue (they lack p_queue_id)
+  if (settings.is_default) {
+    const rpcV2 = await supabase.rpc("join_queue_today", {
+      p_full_name: cleanName,
+      p_phone_number: persistedPhone,
+      p_queue_date: queueDate,
+      p_email: cleanEmail || null,
+    });
+
+    if (!rpcV2.error && rpcV2.data) {
+      const row = Array.isArray(rpcV2.data) ? rpcV2.data[0] : rpcV2.data;
+      if (row && row.id) {
+        if (!row.queue_id) {
+          await supabase
+            .from("queue_entries")
+            .update({ queue_id: settings.id })
+            .eq("id", row.id);
+          row.queue_id = settings.id;
+        }
+        return row as QueueEntry;
+      }
+    }
+
+    const rpcV1 = await supabase.rpc("join_queue_today", {
+      p_full_name: cleanName,
+      p_phone_number: persistedPhone,
+      p_queue_date: queueDate,
+    });
+
+    if (!rpcV1.error && rpcV1.data) {
+      const row = Array.isArray(rpcV1.data) ? rpcV1.data[0] : rpcV1.data;
+      if (row && row.id) {
+        const patch: Record<string, unknown> = {};
+        if (cleanEmail) patch.email = cleanEmail;
+        if (!row.queue_id) patch.queue_id = settings.id;
+        if (Object.keys(patch).length > 0) {
+          await supabase.from("queue_entries").update(patch).eq("id", row.id);
+          if (!row.queue_id) row.queue_id = settings.id;
+        }
+        return row as QueueEntry;
+      }
     }
   }
 
@@ -1404,7 +1427,9 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
       const { data: insertedBasic, error: basicError } = await supabase
         .from("queue_entries")
         .insert({
+          queue_id: settings.id,
           queue_number: nextNumber,
+          sort_order: nextNumber,
           queue_date: queueDate,
           full_name: cleanName,
           phone_number: persistedPhone,
