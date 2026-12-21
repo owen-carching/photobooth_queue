@@ -356,6 +356,20 @@ export function JoinQueueClient({
         ) : (
           /* Active Join Form */
           <div className="space-y-4">
+            {settings.is_paused && (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs font-medium shadow-xs"
+                style={{
+                  backgroundColor: "var(--theme-card-bg)",
+                  borderColor: "var(--theme-accent)",
+                  color: "var(--theme-accent)",
+                }}
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{settings.pause_message}</span>
+              </div>
+            )}
             <div className="romantic-card rounded-3xl p-6 sm:p-8">
               <form onSubmit={handleSubmit} noValidate className="space-y-5">
                 {fieldErrors.general && (

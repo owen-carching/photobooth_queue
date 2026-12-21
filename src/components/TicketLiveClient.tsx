@@ -177,7 +177,11 @@ export function TicketLiveClient({
                   : "Join today's photobooth line to receive your live digital queue number."}
               </p>
               <Link
-                href="/join"
+                href={
+                  settings.slug && !settings.is_default
+                    ? `/join/${encodeURIComponent(settings.slug)}`
+                    : "/join"
+                }
                 className="theme-btn-primary mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-semibold text-white shadow-md transition hover:brightness-105"
               >
                 <Heart className="h-4 w-4 fill-current" />

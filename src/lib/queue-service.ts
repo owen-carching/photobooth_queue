@@ -1361,7 +1361,9 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     }
   }
 
-  // 5. Direct insert fallback with retry on unique constraint conflict
+  // 5. Direct insert fallback with retry on unique constraint conflict (strictly per queue_id)
+  let minNextNumber = 1;
+
   for (let attempt = 0; attempt < 5; attempt++) {
     let counterQuery = supabase
       .from("queue_entries")
@@ -1387,8 +1389,9 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
       throw new Error(`Unable to read queue counter: ${latestError.message}`);
     }
 
-    const nextNumber =
+    const queriedNext =
       latestRows && latestRows.length > 0 ? latestRows[0].queue_number + 1 : 1;
+    const nextNumber = Math.max(queriedNext, minNextNumber);
 
     const payloadV2: Record<string, unknown> = {
       queue_id: settings.id,
@@ -1414,6 +1417,12 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     }
 
     if (insertError?.code === "23505") {
+      if (insertError.message?.includes("queue_entries_date_number_unique")) {
+        throw new Error(
+          "Database still has legacy global queue_entries_date_number_unique constraint. Run migration_v8_per_queue_unique_constraint.sql in Supabase to enable independent per-queue numbering."
+        );
+      }
+      minNextNumber = nextNumber + 1;
       continue;
     }
 
@@ -1442,6 +1451,12 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
         return insertedBasic as QueueEntry;
       }
       if (basicError?.code === "23505") {
+        if (basicError.message?.includes("queue_entries_date_number_unique")) {
+          throw new Error(
+            "Database still has legacy global queue_entries_date_number_unique constraint. Run migration_v8_per_queue_unique_constraint.sql in Supabase to enable independent per-queue numbering."
+          );
+        }
+        minNextNumber = nextNumber + 1;
         continue;
       }
     }
