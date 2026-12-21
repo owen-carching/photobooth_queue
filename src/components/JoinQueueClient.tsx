@@ -10,7 +10,6 @@ import {
   Loader2,
   Lock,
   Mail,
-  PauseCircle,
   Phone,
   RefreshCw,
   Sparkles,
@@ -31,6 +30,7 @@ import type {
 } from "@/types/queue";
 
 export const TICKET_STORAGE_KEY = "tddup_ticket_id";
+const GROUP_RELATIONS = ["Couple", "Friends", "Family", "Colleagues", "Other"] as const;
 const emptySubscribe = () => () => {};
 
 function renderJoinButtonIcon(iconName: string): React.ReactNode {
@@ -66,10 +66,17 @@ export function JoinQueueClient({
   const [fullName, setFullName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [email, setEmail] = useState("");
+  const [partyMode, setPartyMode] = useState<"individual" | "group">(
+    initialSettings.queue_mode === "group" ? "group" : "individual"
+  );
+  const [partySize, setPartySize] = useState<number>(2);
+  const [groupRelation, setGroupRelation] = useState<string>("Couple");
   const [fieldErrors, setFieldErrors] = useState<{
     fullName?: string;
     phoneNumber?: string;
     email?: string;
+    partySize?: string;
+    groupRelation?: string;
     general?: string;
   }>({});
   const [submitting, setSubmitting] = useState(false);
@@ -193,6 +200,18 @@ export function JoinQueueClient({
           phoneNumber:
             settings.phone_requirement === "hidden" ? "" : phoneNumber.trim(),
           email: settings.email_requirement === "hidden" ? "" : email.trim(),
+          partySize:
+            settings.queue_mode === "individual"
+              ? 1
+              : settings.queue_mode === "group" || partyMode === "group"
+                ? partySize
+                : 1,
+          groupRelation:
+            settings.queue_mode === "individual"
+              ? null
+              : settings.queue_mode === "group" || partyMode === "group"
+                ? groupRelation
+                : null,
           queueId: settings.id,
         }),
       });
@@ -206,6 +225,10 @@ export function JoinQueueClient({
           setFieldErrors({ phoneNumber: payload.error });
         } else if (payload.field === "email") {
           setFieldErrors({ email: payload.error });
+        } else if (payload.field === "partySize") {
+          setFieldErrors({ partySize: payload.error });
+        } else if (payload.field === "groupRelation") {
+          setFieldErrors({ groupRelation: payload.error });
         } else {
           setFieldErrors({
             general:
@@ -329,62 +352,9 @@ export function JoinQueueClient({
               <span>Check Again</span>
             </button>
           </div>
-        ) : summary?.isAtCapacity ? (
-          /* Max Capacity Reached State */
-          <div className="romantic-card rounded-3xl p-7 text-center">
-            <div
-              className="mx-auto flex h-12 w-12 items-center justify-center rounded-full"
-              style={{
-                backgroundColor: "var(--theme-soft-tile)",
-                color: "var(--theme-accent)",
-              }}
-            >
-              <Users className="h-6 w-6" />
-            </div>
-            <h2
-              className="mt-4 font-serif text-2xl font-semibold"
-              style={{ color: "var(--theme-text)" }}
-            >
-              Queue Currently Full
-            </h2>
-            <p
-              className="mt-2 text-sm leading-relaxed"
-              style={{ color: "var(--theme-muted)" }}
-            >
-              We currently have {summary.waitingCount} parties waiting (limit:{" "}
-              {settings.max_waiting_capacity}). Please try again in a few
-              minutes once a spot opens up!
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                void refresh(false);
-              }}
-              className="theme-btn-primary mt-6 inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-sm font-semibold text-white shadow-md transition hover:brightness-105"
-            >
-              <RefreshCw className="h-4 w-4" />
-              <span>Refresh Availability</span>
-            </button>
-          </div>
         ) : (
           /* Active Join Form */
           <div className="space-y-4">
-            {settings.is_paused && (
-              <div
-                className="flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs font-medium shadow-xs"
-                style={{
-                  backgroundColor: "var(--theme-card-bg)",
-                  borderColor: "var(--theme-accent)",
-                  color: "var(--theme-accent)",
-                }}
-              >
-                <PauseCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>
-                  {settings.pause_message} You can still join the line now.
-                </span>
-              </div>
-            )}
-
             <div className="romantic-card rounded-3xl p-6 sm:p-8">
               <form onSubmit={handleSubmit} noValidate className="space-y-5">
                 {fieldErrors.general && (
@@ -572,6 +542,167 @@ export function JoinQueueClient({
                       >
                         {fieldErrors.email}
                       </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Dynamic Individual / Group Mode */}
+                {settings.queue_mode !== "individual" && (
+                  <div className="space-y-4">
+                    {settings.queue_mode === "both" && (
+                      <div>
+                        <span
+                          className="mb-1.5 block text-xs font-semibold tracking-[0.14em] uppercase"
+                          style={{ color: "var(--theme-muted)" }}
+                        >
+                          Session Type
+                        </span>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPartyMode("individual");
+                              setFieldErrors((prev) => ({
+                                ...prev,
+                                partySize: undefined,
+                                groupRelation: undefined,
+                              }));
+                            }}
+                            style={{
+                              backgroundColor:
+                                partyMode === "individual"
+                                  ? "var(--theme-soft-tile)"
+                                  : "var(--theme-input-bg)",
+                              borderColor:
+                                partyMode === "individual"
+                                  ? "var(--theme-accent)"
+                                  : "var(--theme-border)",
+                              color:
+                                partyMode === "individual"
+                                  ? "var(--theme-accent)"
+                                  : "var(--theme-text)",
+                            }}
+                            className="flex items-center justify-center gap-2 rounded-2xl border px-3 py-3 text-sm font-semibold transition"
+                          >
+                            <User className="h-4 w-4" />
+                            <span>Individual (1)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPartyMode("group");
+                              if (partySize < 2) setPartySize(2);
+                            }}
+                            style={{
+                              backgroundColor:
+                                partyMode === "group"
+                                  ? "var(--theme-soft-tile)"
+                                  : "var(--theme-input-bg)",
+                              borderColor:
+                                partyMode === "group"
+                                  ? "var(--theme-accent)"
+                                  : "var(--theme-border)",
+                              color:
+                                partyMode === "group"
+                                  ? "var(--theme-accent)"
+                                  : "var(--theme-text)",
+                            }}
+                            className="flex items-center justify-center gap-2 rounded-2xl border px-3 py-3 text-sm font-semibold transition"
+                          >
+                            <Users className="h-4 w-4" />
+                            <span>Group (2+)</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {(settings.queue_mode === "group" ||
+                      partyMode === "group") && (
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor="partySize"
+                            className="mb-1.5 block text-xs font-semibold tracking-[0.14em] uppercase"
+                            style={{ color: "var(--theme-muted)" }}
+                          >
+                            Group Size (2–10)
+                          </label>
+                          <select
+                            id="partySize"
+                            value={partySize}
+                            onChange={(e) => {
+                              setPartySize(Number(e.target.value));
+                              if (fieldErrors.partySize) {
+                                setFieldErrors((prev) => ({
+                                  ...prev,
+                                  partySize: undefined,
+                                }));
+                              }
+                            }}
+                            style={{
+                              backgroundColor: "var(--theme-input-bg)",
+                              color: "var(--theme-text)",
+                              borderColor: fieldErrors.partySize
+                                ? "#C92A42"
+                                : "var(--theme-border)",
+                            }}
+                            className="w-full rounded-2xl border px-4 py-3.5 text-base outline-none transition"
+                          >
+                            {[2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
+                              <option key={num} value={num}>
+                                {num} people
+                              </option>
+                            ))}
+                          </select>
+                          {fieldErrors.partySize && (
+                            <p className="mt-1.5 text-xs font-medium text-[#C92A42]">
+                              {fieldErrors.partySize}
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="groupRelation"
+                            className="mb-1.5 block text-xs font-semibold tracking-[0.14em] uppercase"
+                            style={{ color: "var(--theme-muted)" }}
+                          >
+                            Group Relation
+                          </label>
+                          <select
+                            id="groupRelation"
+                            value={groupRelation}
+                            onChange={(e) => {
+                              setGroupRelation(e.target.value);
+                              if (fieldErrors.groupRelation) {
+                                setFieldErrors((prev) => ({
+                                  ...prev,
+                                  groupRelation: undefined,
+                                }));
+                              }
+                            }}
+                            style={{
+                              backgroundColor: "var(--theme-input-bg)",
+                              color: "var(--theme-text)",
+                              borderColor: fieldErrors.groupRelation
+                                ? "#C92A42"
+                                : "var(--theme-border)",
+                            }}
+                            className="w-full rounded-2xl border px-4 py-3.5 text-base outline-none transition"
+                          >
+                            {GROUP_RELATIONS.map((rel) => (
+                              <option key={rel} value={rel}>
+                                {rel}
+                              </option>
+                            ))}
+                          </select>
+                          {fieldErrors.groupRelation && (
+                            <p className="mt-1.5 text-xs font-medium text-[#C92A42]">
+                              {fieldErrors.groupRelation}
+                            </p>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
                 )}

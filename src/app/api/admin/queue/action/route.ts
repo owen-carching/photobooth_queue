@@ -10,19 +10,25 @@ import {
   callNextNumber,
   completeQueueEntry,
   getAdminDashboardData,
+  moveEntryToFirst,
   QueueRuleError,
+  recallPreviousEntry,
   recallQueueEntry,
   requeueEntry,
   resetTodayQueue,
   resolvePublicBaseUrl,
   skipQueueEntry,
+  skipSelectedEntries,
   updateQueueSettings,
 } from "@/lib/queue-service";
 
 type QueueAdminAction =
   | "call_next"
   | "recall"
+  | "recall_previous"
+  | "move_to_first"
   | "skip"
+  | "skip_selected"
   | "complete"
   | "requeue"
   | "pause"
@@ -83,9 +89,29 @@ export async function POST(request: NextRequest) {
       case "recall":
         await recallQueueEntry(entryId, requestedDate, identifier);
         break;
+      case "recall_previous":
+        await recallPreviousEntry(requestedDate, identifier);
+        break;
+      case "move_to_first":
+        if (!entryId) {
+          return corsJson(
+            request,
+            { error: "entryId is required to move a guest to first." },
+            { status: 400 }
+          );
+        }
+        await moveEntryToFirst(entryId, requestedDate, identifier);
+        break;
       case "skip":
         await skipQueueEntry(entryId, callNextAfter, requestedDate, identifier);
         break;
+      case "skip_selected": {
+        const entryIds = Array.isArray(body.entryIds)
+          ? body.entryIds.filter((id: unknown): id is string => typeof id === "string")
+          : [];
+        await skipSelectedEntries(entryIds, requestedDate, identifier);
+        break;
+      }
       case "complete":
         await completeQueueEntry(entryId, requestedDate, identifier);
         break;

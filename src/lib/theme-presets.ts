@@ -38,6 +38,7 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   est_minutes_per_session: 3,
   phone_requirement: "required",
   email_requirement: "hidden",
+  queue_mode: "both",
   show_kiosk_staff_button: true,
 };
 

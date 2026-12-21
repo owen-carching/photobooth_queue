@@ -16,6 +16,7 @@ import type {
   PublicTicketView,
   QueueAnalytics,
   QueueEntry,
+  QueueMode,
   QueueSettings,
   QueueSummary,
   ThemePresetId,
@@ -144,6 +145,25 @@ function sanitizeRequirement(
     return value;
   }
   return fallback;
+}
+
+function sanitizeQueueMode(value: unknown, fallback: QueueMode): QueueMode {
+  if (value === "individual" || value === "group" || value === "both") {
+    return value;
+  }
+  return fallback;
+}
+
+function getEffectiveSortOrder(entry: Pick<QueueEntry, "sort_order" | "queue_number">): number {
+  return typeof entry.sort_order === "number" && Number.isFinite(entry.sort_order)
+    ? entry.sort_order
+    : entry.queue_number;
+}
+
+function sortWaitingEntries(a: QueueEntry, b: QueueEntry): number {
+  const diff = getEffectiveSortOrder(a) - getEffectiveSortOrder(b);
+  if (diff !== 0) return diff;
+  return (a.created_at ?? "").localeCompare(b.created_at ?? "");
 }
 
 function sanitizeThemePreset(
@@ -316,6 +336,7 @@ function normalizeSettings(
       raw.email_requirement,
       base.email_requirement
     ),
+    queue_mode: sanitizeQueueMode(raw.queue_mode, base.queue_mode),
     show_kiosk_staff_button:
       typeof raw.show_kiosk_staff_button === "boolean"
         ? raw.show_kiosk_staff_button
@@ -692,7 +713,9 @@ export function computeQueueSummary(
       ? servingEntries[servingEntries.length - 1]
       : null;
 
-  const waitingEntries = todaysEntries.filter((e) => e.status === "waiting");
+  const waitingEntries = todaysEntries
+    .filter((e) => e.status === "waiting")
+    .sort(sortWaitingEntries);
   const doneEntries = todaysEntries.filter((e) => e.status === "done");
   const skippedEntries = todaysEntries.filter((e) => e.status === "skipped");
 
@@ -701,10 +724,6 @@ export function computeQueueSummary(
       ? todaysEntries[todaysEntries.length - 1].queue_number
       : 0;
 
-  const isAtCapacity =
-    settings.max_waiting_capacity > 0 &&
-    waitingEntries.length >= settings.max_waiting_capacity;
-
   return {
     queueDate,
     currentlyServing: activeServing ? activeServing.queue_number : null,
@@ -712,6 +731,8 @@ export function computeQueueSummary(
       ? toFirstName(activeServing.full_name)
       : null,
     currentlyServingEntryId: activeServing ? activeServing.id : null,
+    currentlyServingPartySize: activeServing?.party_size ?? null,
+    currentlyServingGroupRelation: activeServing?.group_relation ?? null,
     currentlyServingRecallCount: activeServing?.recall_count ?? 0,
     currentlyServingLastRecalledAt: activeServing?.last_recalled_at ?? null,
     latestIssuedNumber,
@@ -721,7 +742,7 @@ export function computeQueueSummary(
     skippedCount: skippedEntries.length,
     nextWaitingNumber:
       waitingEntries.length > 0 ? waitingEntries[0].queue_number : null,
-    isAtCapacity,
+    isAtCapacity: false,
     storageMode,
     pinRequired: isStaffPinRequired(),
   };
@@ -870,6 +891,15 @@ export function computeTicketProgress(
 // Data Operations (Supabase Primary + Local Dev Fallback)
 // ============================================================================
 
+function sortEntriesForDisplay(entries: QueueEntry[]): QueueEntry[] {
+  return [...entries].sort((a, b) => {
+    if (a.status === "waiting" && b.status === "waiting") {
+      return sortWaitingEntries(a, b);
+    }
+    return a.queue_number - b.queue_number;
+  });
+}
+
 export async function getTodaysEntries(
   queueDate = getTodayQueueDate(),
   queueId?: string | null
@@ -882,13 +912,13 @@ export async function getTodaysEntries(
   if (!supabase) {
     const all = readLocalEntries();
     return {
-      entries: all
-        .filter(
+      entries: sortEntriesForDisplay(
+        all.filter(
           (e) =>
             e.queue_date === queueDate &&
             (!queueId || !e.queue_id || e.queue_id === queueId)
         )
-        .sort((a, b) => a.queue_number - b.queue_number),
+      ),
       storageMode: "local-memory",
     };
   }
@@ -919,7 +949,7 @@ export async function getTodaysEntries(
         throw new Error(`Failed to fetch today's queue: ${legacyErr.message}`);
       }
       return {
-        entries: (legacyData ?? []) as QueueEntry[],
+        entries: sortEntriesForDisplay((legacyData ?? []) as QueueEntry[]),
         storageMode: "supabase",
       };
     }
@@ -927,7 +957,7 @@ export async function getTodaysEntries(
   }
 
   return {
-    entries: (data ?? []) as QueueEntry[],
+    entries: sortEntriesForDisplay((data ?? []) as QueueEntry[]),
     storageMode: "supabase",
   };
 }
@@ -1056,18 +1086,29 @@ export interface JoinQueueInput {
   fullName: string;
   phoneNumber?: string;
   email?: string;
+  partySize?: number;
+  groupRelation?: string | null;
   queueId?: string | null;
   slug?: string | null;
 }
 
 /**
  * Safely assigns today's next `queue_number` (handling daily resets by `queue_date`),
- * enforces open/capacity rules from `queue_settings`, and inserts with `status = 'waiting'`.
+ * enforces `is_open` from `queue_settings`, and inserts with `status = 'waiting'` and `sort_order = queue_number`.
  */
 export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
   const cleanName = input.fullName.trim();
   const cleanPhone = (input.phoneNumber ?? "").trim();
   const cleanEmail = (input.email ?? "").trim();
+  const cleanPartySize =
+    typeof input.partySize === "number" && Number.isFinite(input.partySize)
+      ? Math.max(1, Math.min(20, Math.round(input.partySize)))
+      : 1;
+  const cleanGroupRelation =
+    cleanPartySize > 1 && typeof input.groupRelation === "string"
+      ? input.groupRelation.trim().slice(0, 60) || null
+      : null;
+
   const queueDate = getTodayQueueDate();
   const supabase = getSupabaseServerClient();
 
@@ -1075,21 +1116,9 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     queueId: input.queueId,
     slug: input.slug,
   });
-  const { entries } = await getTodaysEntries(queueDate, settings.id);
 
   if (!settings.is_open) {
     throw new QueueRuleError(settings.closed_message, 403);
-  }
-
-  const waitingCount = entries.filter((e) => e.status === "waiting").length;
-  if (
-    settings.max_waiting_capacity > 0 &&
-    waitingCount >= settings.max_waiting_capacity
-  ) {
-    throw new QueueRuleError(
-      `The queue is currently full (${settings.max_waiting_capacity} parties waiting). Please check back shortly!`,
-      409
-    );
   }
 
   // Ensure phone meets legacy v1 constraint (`>= 5 chars`) if DB hasn't been migrated yet
@@ -1105,16 +1134,20 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
       )
       .reduce((max, e) => Math.max(max, e.queue_number), 0);
 
+    const nextNumber = maxToday + 1;
     const nowIso = new Date().toISOString();
     const entry: QueueEntry = {
       id: randomUUID(),
       queue_id: settings.id,
-      queue_number: maxToday + 1,
+      queue_number: nextNumber,
+      sort_order: nextNumber,
       queue_date: queueDate,
       registered_time: formatRegistrationTime(nowIso),
       full_name: cleanName,
       phone_number: persistedPhone,
       email: cleanEmail || null,
+      party_size: cleanPartySize,
+      group_relation: cleanGroupRelation,
       status: "waiting",
       recall_count: 0,
       last_recalled_at: null,
@@ -1129,7 +1162,25 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     return entry;
   }
 
-  // 1. Try v4 5-argument atomic RPC (`join_queue_today` with p_queue_id)
+  // 1. Try v5 7-argument atomic RPC (`join_queue_today` with sort_order, party_size, group_relation)
+  const rpcV5 = await supabase.rpc("join_queue_today", {
+    p_full_name: cleanName,
+    p_phone_number: persistedPhone,
+    p_queue_date: queueDate,
+    p_email: cleanEmail || null,
+    p_queue_id: settings.id,
+    p_party_size: cleanPartySize,
+    p_group_relation: cleanGroupRelation,
+  });
+
+  if (!rpcV5.error && rpcV5.data) {
+    const row = Array.isArray(rpcV5.data) ? rpcV5.data[0] : rpcV5.data;
+    if (row && row.id) {
+      return row as QueueEntry;
+    }
+  }
+
+  // 2. Try v4 5-argument atomic RPC (pre-v5 fallback)
   const rpcV4 = await supabase.rpc("join_queue_today", {
     p_full_name: cleanName,
     p_phone_number: persistedPhone,
@@ -1145,7 +1196,7 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     }
   }
 
-  // 2. Try v2 4-argument atomic RPC (pre-v4 fallback)
+  // 3. Try v2 4-argument atomic RPC (pre-v4 fallback)
   const rpcV2 = await supabase.rpc("join_queue_today", {
     p_full_name: cleanName,
     p_phone_number: persistedPhone,
@@ -1160,7 +1211,7 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     }
   }
 
-  // 3. Try v1 3-argument RPC (pre-v2 fallback)
+  // 4. Try v1 3-argument RPC (pre-v2 fallback)
   const rpcV1 = await supabase.rpc("join_queue_today", {
     p_full_name: cleanName,
     p_phone_number: persistedPhone,
@@ -1180,7 +1231,7 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     }
   }
 
-  // 4. Direct insert fallback with retry on unique constraint conflict
+  // 5. Direct insert fallback with retry on unique constraint conflict
   for (let attempt = 0; attempt < 5; attempt++) {
     const { data: latestRows, error: latestError } = await supabase
       .from("queue_entries")
@@ -1200,9 +1251,12 @@ export async function joinQueue(input: JoinQueueInput): Promise<QueueEntry> {
     const payloadV2: Record<string, unknown> = {
       queue_id: settings.id,
       queue_number: nextNumber,
+      sort_order: nextNumber,
       queue_date: queueDate,
       full_name: cleanName,
       phone_number: persistedPhone,
+      party_size: cleanPartySize,
+      group_relation: cleanGroupRelation,
       status: "waiting",
       ...(cleanEmail ? { email: cleanEmail } : {}),
     };
@@ -1289,7 +1343,7 @@ export async function callNextNumber(
 
     const nextWaiting = all
       .filter((e) => isTargetQueue(e) && e.status === "waiting")
-      .sort((a, b) => a.queue_number - b.queue_number)[0];
+      .sort(sortWaitingEntries)[0];
 
     if (nextWaiting) {
       nextWaiting.status = "serving";
@@ -1342,16 +1396,18 @@ export async function callNextNumber(
       .select("*")
       .eq("queue_id", settings.id)
       .eq("queue_date", queueDate)
-      .eq("status", "waiting")
-      .order("queue_number", { ascending: true })
-      .limit(1);
+      .eq("status", "waiting");
 
     if (waitingError) {
       throw new Error(`Failed to find next guest: ${waitingError.message}`);
     }
 
-    if (waitingRows && waitingRows.length > 0) {
-      const targetId = waitingRows[0].id;
+    const sortedWaiting = ((waitingRows ?? []) as QueueEntry[]).sort(
+      sortWaitingEntries
+    );
+
+    if (sortedWaiting.length > 0) {
+      const targetId = sortedWaiting[0].id;
       const { error: promoteError } = await supabase
         .from("queue_entries")
         .update({ status: "serving", called_at: nowIso })
@@ -1381,9 +1437,141 @@ export async function callNextNumber(
   return { nowServing, summary };
 }
 
+async function getMinWaitingSortOrder(
+  queueId: string,
+  queueDate: string,
+  localEntries?: QueueEntry[]
+): Promise<number> {
+  if (localEntries) {
+    const waiting = localEntries.filter(
+      (e) =>
+        e.queue_date === queueDate &&
+        (!e.queue_id || e.queue_id === queueId) &&
+        e.status === "waiting"
+    );
+    if (waiting.length === 0) return 1;
+    return Math.min(...waiting.map((e) => getEffectiveSortOrder(e)));
+  }
+
+  const supabase = getSupabaseServerClient();
+  if (!supabase) return 1;
+
+  const { data } = await supabase
+    .from("queue_entries")
+    .select("sort_order, queue_number")
+    .eq("queue_id", queueId)
+    .eq("queue_date", queueDate)
+    .eq("status", "waiting");
+
+  if (!data || data.length === 0) return 1;
+  return Math.min(
+    ...data.map((r) =>
+      getEffectiveSortOrder(r as Pick<QueueEntry, "sort_order" | "queue_number">)
+    )
+  );
+}
+
+async function applyRecallToEntry(
+  targetRow: QueueEntry,
+  queueId: string,
+  queueDate: string
+): Promise<QueueEntry> {
+  const supabase = getSupabaseServerClient();
+  const nowIso = new Date().toISOString();
+  const nextCount = (targetRow.recall_count ?? 0) + 1;
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    const target = all.find((e) => e.id === targetRow.id);
+    if (!target) return targetRow;
+
+    if (target.status === "skipped" || target.status === "done") {
+      const hasServing = all.some(
+        (e) =>
+          e.queue_date === queueDate &&
+          (!e.queue_id || e.queue_id === queueId) &&
+          e.status === "serving" &&
+          e.id !== target.id
+      );
+
+      if (!hasServing) {
+        target.status = "serving";
+        target.called_at = nowIso;
+        target.completed_at = null;
+      } else {
+        const minOrder = await getMinWaitingSortOrder(queueId, queueDate, all);
+        target.status = "waiting";
+        target.sort_order = minOrder - 1;
+        target.completed_at = null;
+      }
+    }
+
+    target.recall_count = nextCount;
+    target.last_recalled_at = nowIso;
+    target.updated_at = nowIso;
+    writeLocalEntries(all);
+    return target;
+  }
+
+  let updatePatch: Record<string, unknown> = {
+    recall_count: nextCount,
+    last_recalled_at: nowIso,
+  };
+
+  if (targetRow.status === "skipped" || targetRow.status === "done") {
+    const { data: servingRows, error: servingErr } = await supabase
+      .from("queue_entries")
+      .select("id")
+      .eq("queue_id", queueId)
+      .eq("queue_date", queueDate)
+      .eq("status", "serving")
+      .neq("id", targetRow.id)
+      .limit(1);
+
+    if (servingErr) {
+      throw new Error(`Failed to check serving status: ${servingErr.message}`);
+    }
+
+    if (!servingRows || servingRows.length === 0) {
+      updatePatch = {
+        ...updatePatch,
+        status: "serving",
+        called_at: nowIso,
+        completed_at: null,
+      };
+    } else {
+      const minOrder = await getMinWaitingSortOrder(queueId, queueDate);
+      updatePatch = {
+        ...updatePatch,
+        status: "waiting",
+        sort_order: minOrder - 1,
+        completed_at: null,
+      };
+    }
+  }
+
+  const { data: updated, error: updateError } = await supabase
+    .from("queue_entries")
+    .update(updatePatch)
+    .eq("id", targetRow.id)
+    .select("*")
+    .single();
+
+  if (updateError) {
+    if (updateError.code === "42703" || updateError.code === "PGRST204") {
+      throw new Error(
+        "This action requires the latest Supabase migration (migration_v5_sort_order_and_group_mode.sql)."
+      );
+    }
+    throw new Error(`Failed to re-call guest: ${updateError.message}`);
+  }
+
+  return updated as QueueEntry;
+}
+
 /**
- * Staff action: Re-calls / alerts the currently serving guest (or a specific entry),
- * incrementing `recall_count` and updating `last_recalled_at` to trigger live display/phone alerts.
+ * Staff action: Re-calls / alerts a serving guest, or recalls a skipped/done guest
+ * back into serving (if free) or to the front of waiting (if someone is serving).
  */
 export async function recallQueueEntry(
   entryId?: string,
@@ -1391,7 +1579,6 @@ export async function recallQueueEntry(
   identifier?: QueueIdentifier
 ): Promise<QueueEntry | null> {
   const supabase = getSupabaseServerClient();
-  const nowIso = new Date().toISOString();
   const settings = await getQueueSettings(identifier);
 
   if (!supabase) {
@@ -1409,11 +1596,7 @@ export async function recallQueueEntry(
           .pop();
 
     if (!target) return null;
-    target.recall_count = (target.recall_count ?? 0) + 1;
-    target.last_recalled_at = nowIso;
-    target.updated_at = nowIso;
-    writeLocalEntries(all);
-    return target;
+    return applyRecallToEntry(target, target.queue_id ?? settings.id, target.queue_date);
   }
 
   const query = supabase.from("queue_entries").select("*");
@@ -1432,34 +1615,193 @@ export async function recallQueueEntry(
   }
   if (!targetRow) return null;
 
-  const currentCount =
-    typeof (targetRow as QueueEntry).recall_count === "number"
-      ? ((targetRow as QueueEntry).recall_count ?? 0)
-      : 0;
+  const entry = targetRow as QueueEntry;
+  return applyRecallToEntry(entry, entry.queue_id ?? settings.id, entry.queue_date);
+}
 
-  const { data: updated, error: updateError } = await supabase
+/**
+ * Staff action: Finds the most recently updated skipped or done entry for today's queue
+ * and recalls it using the same recall rules.
+ */
+export async function recallPreviousEntry(
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
+): Promise<QueueEntry | null> {
+  const supabase = getSupabaseServerClient();
+  const settings = await getQueueSettings(identifier);
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    const target = all
+      .filter(
+        (e) =>
+          e.queue_date === queueDate &&
+          (!e.queue_id || e.queue_id === settings.id) &&
+          (e.status === "skipped" || e.status === "done")
+      )
+      .sort((a, b) =>
+        (b.updated_at ?? b.completed_at ?? b.created_at).localeCompare(
+          a.updated_at ?? a.completed_at ?? a.created_at
+        )
+      )[0];
+
+    if (!target) {
+      throw new QueueRuleError(
+        "No previous skipped or completed guest found to recall.",
+        404
+      );
+    }
+    return applyRecallToEntry(target, settings.id, queueDate);
+  }
+
+  const { data: targetRow, error: fetchError } = await supabase
     .from("queue_entries")
-    .update({
-      recall_count: currentCount + 1,
-      last_recalled_at: nowIso,
-    })
-    .eq("id", targetRow.id)
+    .select("*")
+    .eq("queue_id", settings.id)
+    .eq("queue_date", queueDate)
+    .in("status", ["skipped", "done"])
+    .order("updated_at", { ascending: false })
+    .order("completed_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (fetchError) {
+    throw new Error(`Failed to find previous guest: ${fetchError.message}`);
+  }
+  if (!targetRow) {
+    throw new QueueRuleError(
+      "No previous skipped or completed guest found to recall.",
+      404
+    );
+  }
+
+  return applyRecallToEntry(targetRow as QueueEntry, settings.id, queueDate);
+}
+
+/**
+ * Staff action: Moves a waiting entry to the front of the waiting list by setting
+ * `sort_order = MIN(waiting sort_order) - 1`, without changing `queue_number`.
+ */
+export async function moveEntryToFirst(
+  entryId: string,
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
+): Promise<QueueEntry> {
+  const supabase = getSupabaseServerClient();
+  const settings = await getQueueSettings(identifier);
+  const nowIso = new Date().toISOString();
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    const target = all.find((e) => e.id === entryId);
+    if (!target) {
+      throw new QueueRuleError("Queue entry not found.", 404);
+    }
+    if (target.status !== "waiting") {
+      throw new QueueRuleError("Only waiting entries can be moved to first.", 400);
+    }
+    const minOrder = await getMinWaitingSortOrder(
+      target.queue_id ?? settings.id,
+      target.queue_date,
+      all
+    );
+    target.sort_order = minOrder - 1;
+    target.updated_at = nowIso;
+    writeLocalEntries(all);
+    return target;
+  }
+
+  const { data: targetRow, error: fetchErr } = await supabase
+    .from("queue_entries")
+    .select("*")
+    .eq("id", entryId)
+    .maybeSingle();
+
+  if (fetchErr) {
+    throw new Error(`Failed to fetch entry: ${fetchErr.message}`);
+  }
+  if (!targetRow) {
+    throw new QueueRuleError("Queue entry not found.", 404);
+  }
+
+  const entry = targetRow as QueueEntry;
+  if (entry.status !== "waiting") {
+    throw new QueueRuleError("Only waiting entries can be moved to first.", 400);
+  }
+
+  const targetQueueId = entry.queue_id ?? settings.id;
+  const minOrder = await getMinWaitingSortOrder(
+    targetQueueId,
+    entry.queue_date ?? queueDate
+  );
+
+  const { data: updated, error: updateErr } = await supabase
+    .from("queue_entries")
+    .update({ sort_order: minOrder - 1 })
+    .eq("id", entryId)
     .select("*")
     .single();
 
-  if (updateError) {
-    if (
-      updateError.code === "42703" ||
-      updateError.code === "PGRST204"
-    ) {
+  if (updateErr) {
+    if (updateErr.code === "42703" || updateErr.code === "PGRST204") {
       throw new Error(
-        "Re-call requires the v2 Supabase migration. Run supabase/migration_v2_internal_dashboard.sql in SQL Editor."
+        "Move to first requires migration_v5_sort_order_and_group_mode.sql in Supabase SQL Editor."
       );
     }
-    throw new Error(`Failed to re-call guest: ${updateError.message}`);
+    throw new Error(`Failed to move entry to first: ${updateErr.message}`);
   }
 
   return updated as QueueEntry;
+}
+
+/**
+ * Staff action: Marks all specified waiting entries as `skipped`.
+ */
+export async function skipSelectedEntries(
+  entryIds: string[],
+  queueDate = getTodayQueueDate(),
+  identifier?: QueueIdentifier
+): Promise<void> {
+  const cleanIds = Array.from(
+    new Set(entryIds.map((id) => id.trim()).filter(Boolean))
+  );
+  if (cleanIds.length === 0) {
+    throw new QueueRuleError("entryIds must contain at least one ID.", 400);
+  }
+
+  const supabase = getSupabaseServerClient();
+  const settings = await getQueueSettings(identifier);
+  const nowIso = new Date().toISOString();
+
+  if (!supabase) {
+    const all = readLocalEntries();
+    const idSet = new Set(cleanIds);
+    for (const entry of all) {
+      if (
+        idSet.has(entry.id) &&
+        entry.status === "waiting" &&
+        (!entry.queue_id || entry.queue_id === settings.id) &&
+        entry.queue_date === queueDate
+      ) {
+        entry.status = "skipped";
+        entry.completed_at = nowIso;
+        entry.updated_at = nowIso;
+      }
+    }
+    writeLocalEntries(all);
+    return;
+  }
+
+  const { error } = await supabase
+    .from("queue_entries")
+    .update({ status: "skipped", completed_at: nowIso })
+    .eq("queue_id", settings.id)
+    .eq("status", "waiting")
+    .in("id", cleanIds);
+
+  if (error) {
+    throw new Error(`Failed to skip selected entries: ${error.message}`);
+  }
 }
 
 /**

@@ -116,11 +116,65 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Dynamic Individual / Group mode validation based on queue_settings.queue_mode
+    const ALLOWED_RELATIONS = new Set([
+      "Couple",
+      "Friends",
+      "Family",
+      "Colleagues",
+      "Other",
+    ]);
+
+    let partySize = 1;
+    let groupRelation: string | null = null;
+
+    if (settings.queue_mode === "individual") {
+      partySize = 1;
+      groupRelation = null;
+    } else {
+      const rawPartySize = Number(
+        body.partySize ?? body.party_size ?? (settings.queue_mode === "group" ? 2 : 1)
+      );
+      const rawRelation =
+        typeof (body.groupRelation ?? body.group_relation) === "string"
+          ? String(body.groupRelation ?? body.group_relation).trim()
+          : "";
+
+      if (settings.queue_mode === "group" || rawPartySize > 1) {
+        if (
+          !Number.isFinite(rawPartySize) ||
+          rawPartySize < 2 ||
+          rawPartySize > 10
+        ) {
+          return NextResponse.json(
+            {
+              field: "partySize",
+              error: "Please choose a group size between 2 and 10 people.",
+            },
+            { status: 400 }
+          );
+        }
+        if (!rawRelation || !ALLOWED_RELATIONS.has(rawRelation)) {
+          return NextResponse.json(
+            {
+              field: "groupRelation",
+              error: "Please select your group relation.",
+            },
+            { status: 400 }
+          );
+        }
+        partySize = Math.round(rawPartySize);
+        groupRelation = rawRelation;
+      }
+    }
+
     const entry = await joinQueue({
       fullName,
       phoneNumber:
         settings.phone_requirement === "hidden" ? "" : phoneNumber,
       email: settings.email_requirement === "hidden" ? "" : email,
+      partySize,
+      groupRelation,
       queueId: settings.id,
     });
 

@@ -6,6 +6,7 @@ export type QueueStatus =
   | "cancelled";
 
 export type FieldRequirement = "required" | "optional" | "hidden";
+export type QueueMode = "individual" | "group" | "both";
 
 export type ThemePresetId =
   | "romantic-gothic"
@@ -22,11 +23,14 @@ export interface QueueEntry {
   id: string;
   queue_id?: string;
   queue_number: number;
+  sort_order?: number | null;
   queue_date: string; // YYYY-MM-DD
   registered_time?: string; // HH:MM:SS AM/PM (Malaysia Time)
   full_name: string;
   phone_number: string;
   email?: string | null;
+  party_size?: number;
+  group_relation?: string | null;
   status: QueueStatus;
   called_at?: string | null;
   completed_at?: string | null;
@@ -73,6 +77,7 @@ export interface QueueSettings {
   est_minutes_per_session: number;
   phone_requirement: FieldRequirement;
   email_requirement: FieldRequirement;
+  queue_mode: QueueMode;
   show_kiosk_staff_button: boolean;
   updated_at?: string;
 }
@@ -100,6 +105,8 @@ export interface QueueSummary {
   currentlyServing: number | null;
   currentlyServingName: string | null;
   currentlyServingEntryId: string | null;
+  currentlyServingPartySize?: number | null;
+  currentlyServingGroupRelation?: string | null;
   currentlyServingRecallCount: number;
   currentlyServingLastRecalledAt: string | null;
   latestIssuedNumber: number;

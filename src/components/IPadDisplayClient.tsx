@@ -6,7 +6,6 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   BellRing,
   Lock,
-  PauseCircle,
   Smartphone,
   Sparkles,
   Users,
@@ -112,20 +111,6 @@ export function IPadDisplayClient({
             >
               {settings.event_subtitle}
             </p>
-          )}
-
-          {settings.is_paused && (
-            <div
-              className="mx-auto mt-3 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-semibold shadow-sm"
-              style={{
-                backgroundColor: "var(--theme-card-bg)",
-                borderColor: "var(--theme-accent)",
-                color: "var(--theme-accent)",
-              }}
-            >
-              <PauseCircle className="h-4 w-4 shrink-0" />
-              <span>{settings.pause_message}</span>
-            </div>
           )}
         </header>
 
@@ -322,13 +307,11 @@ export function IPadDisplayClient({
                   className="mt-2 font-serif text-lg italic"
                   style={{ color: "var(--theme-muted)" }}
                 >
-                  {settings.is_paused
-                    ? "Photobooth paused briefly"
-                    : currentlyServing
-                      ? "Step into the booth when your number appears"
-                      : summary && summary.waitingCount > 0
-                        ? "Guests are ready — host will call next shortly"
-                        : "Awaiting our next guests"}
+                  {currentlyServing
+                    ? "Step into the booth when your number appears"
+                    : summary && summary.waitingCount > 0
+                      ? "Guests are ready — host will call next shortly"
+                      : "Awaiting our next guests"}
                 </p>
               )}
             </div>
@@ -363,6 +346,27 @@ export function IPadDisplayClient({
                         <span>Welcome, {summary.currentlyServingName}</span>
                       </p>
                     )}
+                    {summary?.currentlyServingPartySize &&
+                      summary.currentlyServingPartySize > 1 && (
+                        <div className="mt-2">
+                          <span
+                            className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold"
+                            style={{
+                              borderColor: "var(--theme-border)",
+                              backgroundColor: "var(--theme-soft-tile)",
+                              color: "var(--theme-accent)",
+                            }}
+                          >
+                            <Users className="h-3.5 w-3.5" />
+                            <span>
+                              Group of {summary.currentlyServingPartySize}
+                              {summary.currentlyServingGroupRelation
+                                ? ` • ${summary.currentlyServingGroupRelation}`
+                                : ""}
+                            </span>
+                          </span>
+                        </div>
+                      )}
                   </>
                 ) : (
                   <div className="py-4">
